@@ -1,0 +1,6 @@
+{
+  "name": "智趣闯关岛",
+  "description": "面向小学生的趣味答题闯关游戏，精选部编版语文、数学、英语题库，配有逐级启发的答题提示、星级关卡与萌宠卡通奖励机制。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
