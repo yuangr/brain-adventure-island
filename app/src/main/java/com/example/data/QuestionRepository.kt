@@ -31,33 +31,33 @@ object QuestionRepository {
     }
 
     fun getQuestions(grade: Int, subject: Subject, levelNumber: Int): List<Question> {
-        val all = allQuestions.filter { it.grade == grade && it.subject == subject && it.levelNumber == levelNumber }
+        val all = combinedQuestions.filter { it.grade == grade && it.subject == subject && it.levelNumber == levelNumber }
         if (all.isNotEmpty()) return all
 
         // If specific level doesn't have exact match, fallback to general questions for that grade & subject
-        val fallback = allQuestions.filter { it.grade == grade && it.subject == subject }
+        val fallback = combinedQuestions.filter { it.grade == grade && it.subject == subject }
         if (fallback.isNotEmpty()) return fallback.take(5)
 
         // General fallback
-        return allQuestions.filter { it.subject == subject }.take(5)
+        return combinedQuestions.filter { it.subject == subject }.take(5)
     }
 
     fun findQuestionById(id: String): Question? {
-        return allQuestions.find { it.id == id }
+        return combinedQuestions.find { it.id == id }
     }
 
-    fun getAllQuestions(): List<Question> = allQuestions
+    fun getAllQuestions(): List<Question> = combinedQuestions
 
     fun getDailyChallengeQuestions(grade: Int, dateStr: String): List<Question> {
         val seed = (dateStr.hashCode() + grade * 7919).toLong()
         val rng = kotlin.random.Random(seed)
 
         fun pickTwoForSubject(subject: Subject): List<Question> {
-            val gradeMatches = allQuestions.filter { it.grade == grade && it.subject == subject }
+            val gradeMatches = combinedQuestions.filter { it.grade == grade && it.subject == subject }
             val pool = if (gradeMatches.size >= 2) {
                 gradeMatches
             } else {
-                val others = allQuestions.filter { it.subject == subject && it.grade != grade }
+                val others = combinedQuestions.filter { it.subject == subject && it.grade != grade }
                 gradeMatches + others
             }
             return pool.shuffled(rng).distinctBy { it.id }.take(2)
@@ -70,7 +70,7 @@ object QuestionRepository {
         return chinese + math + english
     }
 
-    private val allQuestions: List<Question> by lazy {
+    private val combinedQuestions: List<Question> by lazy {
         ChineseQuestionBank.questions + MathQuestionBank.questions + EnglishQuestionBank.questions
     }
 }

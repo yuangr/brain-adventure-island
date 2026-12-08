@@ -42,6 +42,8 @@ jobs:
           gradle-version: 9.3.1
 
       - name: Run unit tests and assemble Debug APK
+        env:
+          GRADLE_OPTS: "-Djava.awt.headless=true"
         run: gradle testDebugUnitTest assembleDebug --stacktrace
 
       - name: Upload test reports on failure
