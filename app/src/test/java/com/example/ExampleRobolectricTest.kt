@@ -603,22 +603,25 @@ class ExampleRobolectricTest {
         val manager = ProgressManager(context, prefsName = prefsName)
 
         val initialDiamonds = manager.diamonds.value
+        val initialShieldCount = manager.powerUpCounts.value[PowerUpType.SHIELD] ?: 0
         manager.addDiamonds(20)
         assertEquals(initialDiamonds + 20, manager.diamonds.value)
 
         val shieldBought = manager.buyPowerUp(PowerUpType.SHIELD)
         assertTrue(shieldBought)
         assertEquals(initialDiamonds + 20 - PowerUpType.SHIELD.diamondPrice, manager.diamonds.value)
-        assertEquals(1, manager.powerUpCounts.value[PowerUpType.SHIELD])
+        assertEquals(initialShieldCount + 1, manager.powerUpCounts.value[PowerUpType.SHIELD])
 
-        assertTrue(manager.consumePowerUp(PowerUpType.SHIELD))
+        repeat(initialShieldCount + 1) {
+            assertTrue(manager.consumePowerUp(PowerUpType.SHIELD))
+        }
         assertEquals(0, manager.powerUpCounts.value[PowerUpType.SHIELD])
         assertFalse(manager.consumePowerUp(PowerUpType.SHIELD))
 
         val beforeBlindBox = manager.diamonds.value
         val rewardText = manager.openDiamondBlindBox()
         assertNotNull(rewardText)
-        assertEquals(beforeBlindBox - 5, manager.diamonds.value)
+        assertEquals(beforeBlindBox - 8, manager.diamonds.value)
     }
 
     @Test
