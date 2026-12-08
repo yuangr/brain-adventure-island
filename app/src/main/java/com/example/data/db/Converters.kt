@@ -27,6 +27,27 @@ class Converters {
     }
 
     @TypeConverter
+    fun fromIntList(list: List<Int>?): String {
+        if (list == null) return "[]"
+        val array = JSONArray()
+        list.forEach { array.put(it) }
+        return array.toString()
+    }
+
+    @TypeConverter
+    fun toIntList(data: String?): List<Int> {
+        if (data.isNullOrEmpty()) return emptyList()
+        val list = mutableListOf<Int>()
+        try {
+            val array = JSONArray(data)
+            for (i in 0 until array.length()) {
+                list.add(array.getInt(i))
+            }
+        } catch (_: Exception) {}
+        return list
+    }
+
+    @TypeConverter
     fun fromDifficultyLevel(level: DifficultyLevel?): String {
         return level?.name ?: DifficultyLevel.EASY.name
     }

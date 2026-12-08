@@ -33,13 +33,18 @@ data class Question(
     val hintKnowledge: String = "",
     val hintClue: String = "",
     val detailedSolution: String = "",
-    val explanation: String = ""
+    val explanation: String = "",
+    val options: List<String> = emptyList(),
+    val correctOptionIndex: Int = 0,
+    val isMultipleChoice: Boolean = false,
+    val correctOptionIndices: List<Int> = emptyList(),
+    val eliminatedOptionIndices: List<Int> = emptyList()
 ) {
     /**
      * 获取全部待选选项（包含正确答案与所有干扰选项）
      */
     val allOptions: List<String>
-        get() = (listOf(correctAnswer) + distractors)
+        get() = if (options.isNotEmpty()) options else (listOf(correctAnswer) + distractors)
 }
 
 /**
@@ -51,8 +56,16 @@ typealias QuestionEntity = Question
  * 领域模型转换为数据库实体对象
  */
 fun com.example.model.Question.toEntity(): Question {
-    val correct = options.getOrElse(correctOptionIndex) { "" }
-    val dists = options.filterIndexed { index, _ -> index != correctOptionIndex }
+    val correct = if (isMultipleChoice) {
+        correctOptionIndices.joinToString("、") { options.getOrElse(it) { "" } }
+    } else {
+        options.getOrElse(correctOptionIndex) { "" }
+    }
+    val dists = if (isMultipleChoice) {
+        options.filterIndexed { index, _ -> !correctOptionIndices.contains(index) }
+    } else {
+        options.filterIndexed { index, _ -> index != correctOptionIndex }
+    }
     val diff = when {
         grade <= 2 -> DifficultyLevel.EASY
         grade <= 4 -> DifficultyLevel.MEDIUM
@@ -71,7 +84,12 @@ fun com.example.model.Question.toEntity(): Question {
         textbookSource = textbookSource,
         hintKnowledge = hint1Knowledge,
         hintClue = hint2Clue,
-        detailedSolution = hint3DetailedSolution
+        detailedSolution = hint3DetailedSolution,
+        options = options,
+        correctOptionIndex = correctOptionIndex,
+        isMultipleChoice = isMultipleChoice,
+        correctOptionIndices = correctOptionIndices,
+        eliminatedOptionIndices = eliminatedOptionIndices
     )
 }
 
@@ -79,8 +97,17 @@ fun com.example.model.Question.toEntity(): Question {
  * 数据库实体转换为领域模型
  */
 fun Question.toDomainModel(): com.example.model.Question {
-    val opts = (listOf(correctAnswer) + distractors).shuffled()
-    val correctIndex = opts.indexOf(correctAnswer).coerceAtLeast(0)
+    val resolvedOptions = if (options.isNotEmpty()) options else (listOf(correctAnswer) + distractors)
+    val resolvedCorrectIdx = if (options.isNotEmpty()) {
+        correctOptionIndex.coerceIn(0, (resolvedOptions.size - 1).coerceAtLeast(0))
+    } else {
+        resolvedOptions.indexOf(correctAnswer).coerceAtLeast(0)
+    }
+    val resolvedCorrectIndices = if (isMultipleChoice && correctOptionIndices.isNotEmpty()) {
+        correctOptionIndices
+    } else {
+        listOf(resolvedCorrectIdx)
+    }
     return com.example.model.Question(
         id = id,
         grade = grade,
@@ -89,11 +116,13 @@ fun Question.toDomainModel(): com.example.model.Question {
         title = title.ifEmpty { "趣味闯关题" },
         textbookSource = textbookSource,
         questionText = content,
-        options = opts,
-        correctOptionIndex = correctIndex,
+        options = resolvedOptions,
+        correctOptionIndex = resolvedCorrectIdx,
+        isMultipleChoice = isMultipleChoice,
+        correctOptionIndices = resolvedCorrectIndices,
         hint1Knowledge = hintKnowledge,
         hint2Clue = hintClue,
-        eliminatedOptionIndices = emptyList(),
-        hint3DetailedSolution = detailedSolution
+        eliminatedOptionIndices = eliminatedOptionIndices,
+        hint3DetailedSolution = detailedSolution.ifEmpty { explanation }
     )
 }

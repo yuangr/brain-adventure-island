@@ -70,7 +70,12 @@ fun SettingsDialog(
 
     var vibrationEnabled by remember { mutableStateOf(currentSettings.vibrationEnabled) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    val handleCancel: () -> Unit = {
+        soundPlayer.updateSettings(currentSettings)
+        onDismiss()
+    }
+
+    Dialog(onDismissRequest = handleCancel) {
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = Color.White,
@@ -120,7 +125,7 @@ fun SettingsDialog(
                     }
 
                     IconButton(
-                        onClick = onDismiss,
+                        onClick = handleCancel,
                         modifier = Modifier
                             .size(32.dp)
                             .testTag("close_settings_button")

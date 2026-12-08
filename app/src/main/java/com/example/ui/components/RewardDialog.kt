@@ -62,7 +62,8 @@ fun RewardDialog(
     onOpenChest: () -> Int, // returns bonus coins
     onNextLevel: () -> Unit,
     onRetryLevel: () -> Unit,
-    onBackToMap: () -> Unit
+    onBackToMap: () -> Unit,
+    hasNextLevel: Boolean = true
 ) {
     var chestOpened by remember { mutableStateOf(false) }
     var bonusCoins by remember { mutableIntStateOf(0) }
@@ -221,7 +222,7 @@ fun RewardDialog(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 // Buttons
-                if (stars > 0) {
+                if (stars > 0 && hasNextLevel) {
                     Button(
                         onClick = onNextLevel,
                         colors = ButtonDefaults.buttonColors(containerColor = PrimarySun),

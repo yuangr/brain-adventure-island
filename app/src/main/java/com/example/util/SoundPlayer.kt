@@ -12,21 +12,33 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import com.example.model.AudioSettings
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.sin
 
 class SoundPlayer(private val context: Context) {
 
+    @Volatile
     var sfxEnabled: Boolean = true
+    @Volatile
     var sfxVolume: Float = 0.8f
+    @Volatile
     var bgmEnabled: Boolean = true
+    @Volatile
     var bgmVolume: Float = 0.5f
+    @Volatile
     var vibrationEnabled: Boolean = true
 
     private val audioExecutor = Executors.newCachedThreadPool()
+    private val releaseScheduler = Executors.newSingleThreadScheduledExecutor()
+    private val bgmLock = Any()
+    @Volatile
     private var bgmTrack: AudioTrack? = null
     @Volatile
     private var isBgmRunning = false
+    @Volatile
+    private var isReleased = false
 
     private var toneGenerator: ToneGenerator? = null
     private val vibrator: Vibrator? by lazy {
@@ -60,13 +72,20 @@ class SoundPlayer(private val context: Context) {
         }
     }
 
+    private fun runAudioTask(block: () -> Unit) {
+        if (isReleased || audioExecutor.isShutdown) return
+        try {
+            audioExecutor.execute(block)
+        } catch (_: RejectedExecutionException) {}
+    }
+
     /**
      * Lively, uplifting Major 7th chord arpeggio for correct answer (C5 - E5 - G5 - C6)
      */
     fun playCorrect() {
         if (!sfxEnabled) return
         vibrate(45)
-        audioExecutor.execute {
+        runAudioTask {
             // Frequencies: C5(523.25), E5(659.25), G5(783.99), C6(1046.50)
             val notes = listOf(523.25, 659.25, 783.99, 1046.50)
             val noteDurationMs = 85
@@ -80,7 +99,7 @@ class SoundPlayer(private val context: Context) {
     fun playVictory() {
         if (!sfxEnabled) return
         vibrate(180)
-        audioExecutor.execute {
+        runAudioTask {
             // Fanfare notes: G4(392), C5(523), E5(659), G5(784), C6(1046)
             val notes = listOf(392.00, 523.25, 659.25, 783.99, 880.00, 1046.50)
             val noteDurationMs = 110
@@ -94,7 +113,7 @@ class SoundPlayer(private val context: Context) {
     fun playChestOpen() {
         if (!sfxEnabled) return
         vibrate(120)
-        audioExecutor.execute {
+        runAudioTask {
             val notes = listOf(587.33, 783.99, 987.77, 1174.66)
             playArpeggio(notes, 90, sfxVolume)
         }
@@ -106,7 +125,7 @@ class SoundPlayer(private val context: Context) {
     fun playHint() {
         if (!sfxEnabled) return
         vibrate(35)
-        audioExecutor.execute {
+        runAudioTask {
             val notes = listOf(659.25, 880.00, 1174.66)
             playArpeggio(notes, 75, sfxVolume * 0.9f)
         }
@@ -118,7 +137,7 @@ class SoundPlayer(private val context: Context) {
     fun playWrong() {
         if (!sfxEnabled) return
         vibrate(100)
-        audioExecutor.execute {
+        runAudioTask {
             val notes = listOf(261.63, 220.00)
             playArpeggio(notes, 120, sfxVolume * 0.7f)
         }
@@ -130,7 +149,7 @@ class SoundPlayer(private val context: Context) {
     fun playStarDing(starIndex: Int) {
         if (!sfxEnabled) return
         vibrate(40)
-        audioExecutor.execute {
+        runAudioTask {
             val baseFreq = when (starIndex) {
                 1 -> 523.25 // C5
                 2 -> 659.25 // E5
@@ -144,20 +163,27 @@ class SoundPlayer(private val context: Context) {
      * Start soft, cheerful background study music in loop
      */
     fun startBgm() {
-        if (!bgmEnabled || isBgmRunning) return
-        isBgmRunning = true
-        audioExecutor.execute {
+        synchronized(bgmLock) {
+            if (isReleased || !bgmEnabled || isBgmRunning) return
+            isBgmRunning = true
+        }
+        runAudioTask {
             runBgmLoop()
         }
     }
 
     fun stopBgm() {
-        isBgmRunning = false
-        try {
-            bgmTrack?.stop()
-            bgmTrack?.release()
+        synchronized(bgmLock) {
+            isBgmRunning = false
+            val track = bgmTrack
             bgmTrack = null
-        } catch (_: Exception) {}
+            try {
+                track?.pause()
+                track?.flush()
+                track?.stop()
+                track?.release()
+            } catch (_: Exception) {}
+        }
     }
 
     /**
@@ -230,23 +256,40 @@ class SoundPlayer(private val context: Context) {
                 )
             }
 
-            bgmTrack = track
-            track.play()
+            synchronized(bgmLock) {
+                if (!isBgmRunning || isReleased) {
+                    try {
+                        track.release()
+                    } catch (_: Exception) {}
+                    return
+                }
+                bgmTrack = track
+                track.play()
+            }
 
-            while (isBgmRunning && bgmEnabled) {
+            while (isBgmRunning && bgmEnabled && !isReleased) {
+                val activeTrack = synchronized(bgmLock) { bgmTrack } ?: break
                 val currentVol = (bgmVolume * 0.8f).coerceIn(0f, 1f)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    track.setVolume(currentVol)
+                    activeTrack.setVolume(currentVol)
                 } else {
                     @Suppress("DEPRECATION")
-                    track.setStereoVolume(currentVol, currentVol)
+                    activeTrack.setStereoVolume(currentVol, currentVol)
                 }
-                track.write(audioBuffer, 0, audioBuffer.size)
+                val written = activeTrack.write(audioBuffer, 0, audioBuffer.size)
+                if (written < 0) break
             }
-            track.stop()
-            track.release()
-            bgmTrack = null
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        } finally {
+            synchronized(bgmLock) {
+                val track = bgmTrack
+                bgmTrack = null
+                try {
+                    track?.stop()
+                    track?.release()
+                } catch (_: Exception) {}
+            }
+        }
     }
 
     private fun playArpeggio(notes: List<Double>, noteDurationMs: Int, volume: Float) {
@@ -337,17 +380,33 @@ class SoundPlayer(private val context: Context) {
                 track.setStereoVolume(effectiveVol, effectiveVol)
             }
             track.play()
-            // Release after track finishes
-            audioExecutor.execute {
+            // Schedule non-blocking release after playback completes
+            val delayMs = (audioBuffer.size * 1000L / sampleRate) + 80L
+            if (!isReleased && !releaseScheduler.isShutdown) {
                 try {
-                    Thread.sleep((audioBuffer.size * 1000L / sampleRate) + 50)
+                    releaseScheduler.schedule({
+                        try {
+                            track.stop()
+                            track.release()
+                        } catch (_: Exception) {}
+                    }, delayMs, TimeUnit.MILLISECONDS)
+                } catch (_: RejectedExecutionException) {
+                    try {
+                        track.stop()
+                        track.release()
+                    } catch (_: Exception) {}
+                }
+            } else {
+                try {
                     track.stop()
                     track.release()
                 } catch (_: Exception) {}
             }
         } catch (_: Exception) {
             // Fallback to ToneGenerator
-            toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP2, 150)
+            try {
+                toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP2, 150)
+            } catch (_: Exception) {}
         }
     }
 
@@ -364,11 +423,13 @@ class SoundPlayer(private val context: Context) {
     }
 
     fun release() {
+        isReleased = true
         stopBgm()
         try {
             toneGenerator?.release()
             toneGenerator = null
             audioExecutor.shutdownNow()
+            releaseScheduler.shutdownNow()
         } catch (_: Exception) {}
     }
 }

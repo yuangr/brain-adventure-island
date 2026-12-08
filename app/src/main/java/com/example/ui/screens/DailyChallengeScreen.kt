@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,7 +83,8 @@ fun DailyChallengeScreen(
 ) {
     val questions = dailyTask.questions
     var currentIndex by remember { mutableIntStateOf(0) }
-    var selectedOptionIndex by remember { mutableStateOf<Int?>(null) }
+    val selectedSingleAnswers = remember { mutableStateMapOf<Int, Int>() }
+    val selectedMultipleAnswers = remember { mutableStateMapOf<Int, Set<Int>>() }
     var isAnswerSubmitted by remember { mutableStateOf(false) }
     var hintLevel by remember { mutableIntStateOf(0) } // 0..3
 
@@ -290,9 +292,8 @@ fun DailyChallengeScreen(
                                 .height(28.dp)
                                 .clickable {
                                     if (isDone) {
-                                        // Allow jumping to review answered questions
+                                        // Allow jumping to review answered questions with saved selection
                                         currentIndex = idx
-                                        selectedOptionIndex = null
                                         isAnswerSubmitted = true
                                         hintLevel = 0
                                     }
@@ -366,22 +367,39 @@ fun DailyChallengeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Subject Chip
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(subjectColor.copy(alpha = 0.12f))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(text = currentQuestion.subject.iconEmoji, fontSize = 14.sp)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "${currentQuestion.subject.displayName} · 核心素养",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = subjectColor
-                                )
+                            // Subject Chip & Question Type Badge
+                            val isMultiple = currentQuestion.isMultipleChoice
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(subjectColor.copy(alpha = 0.12f))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(text = currentQuestion.subject.iconEmoji, fontSize = 14.sp)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "${currentQuestion.subject.displayName} · 核心素养",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = subjectColor
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isMultiple) Color(0xFFEDE7F6) else Color(0xFFE3F2FD))
+                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = if (isMultiple) "多选题" else "单选题",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isMultiple) Color(0xFF5E35B1) else Color(0xFF0288D1)
+                                    )
+                                }
                             }
 
                             // Progressive Hint Button (Up to 3 levels)
@@ -465,25 +483,41 @@ fun DailyChallengeScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // Answer Options (A, B, C, D)
-                        val optionLabels = listOf("A", "B", "C", "D")
+                        // Answer Options (A..F, supporting single and multiple choice)
+                        val isMultiple = currentQuestion.isMultipleChoice
+                        val currentSingleSel = selectedSingleAnswers[currentIndex]
+                        val currentMultiSel = selectedMultipleAnswers[currentIndex] ?: emptySet()
+                        val hasSelection = if (isMultiple) currentMultiSel.isNotEmpty() else currentSingleSel != null
+
+                        val optionLabels = listOf("A", "B", "C", "D", "E", "F")
                         currentQuestion.options.forEachIndexed { optIndex, optionText ->
-                            val isSelected = selectedOptionIndex == optIndex
-                            val isCorrectAnswer = optIndex == currentQuestion.correctOptionIndex
+                            val isSelected = if (isMultiple) {
+                                currentMultiSel.contains(optIndex)
+                            } else {
+                                currentSingleSel == optIndex
+                            }
+                            val isCorrectAnswer = if (isMultiple) {
+                                currentQuestion.correctOptionIndices.contains(optIndex)
+                            } else {
+                                optIndex == currentQuestion.correctOptionIndex
+                            }
+                            val isMissed = isAnswerSubmitted && isMultiple && isCorrectAnswer && !isSelected
                             val isEliminated = hintLevel >= 2 && currentQuestion.eliminatedOptionIndices.contains(optIndex)
 
                             val optionBorderColor = when {
-                                isAnswerSubmitted && isCorrectAnswer -> Color(0xFF4CAF50)
+                                isAnswerSubmitted && isCorrectAnswer && (isSelected || !isMultiple) -> Color(0xFF4CAF50)
                                 isAnswerSubmitted && isSelected && !isCorrectAnswer -> Color(0xFFE53935)
-                                isSelected -> subjectColor
+                                isMissed -> Color(0xFFFF9800)
+                                isSelected -> if (isMultiple) Color(0xFF7E57C2) else subjectColor
                                 isEliminated -> Color(0xFFE0E0E0)
                                 else -> Color(0xFFE0E0E0)
                             }
 
                             val optionContainerColor = when {
-                                isAnswerSubmitted && isCorrectAnswer -> Color(0xFFE8F5E9)
+                                isAnswerSubmitted && isCorrectAnswer && (isSelected || !isMultiple) -> Color(0xFFE8F5E9)
                                 isAnswerSubmitted && isSelected && !isCorrectAnswer -> Color(0xFFFFEBEE)
-                                isSelected -> subjectColor.copy(alpha = 0.1f)
+                                isMissed -> Color(0xFFFFFDE7)
+                                isSelected -> if (isMultiple) Color(0xFFEDE7F6) else subjectColor.copy(alpha = 0.1f)
                                 isEliminated -> Color(0xFFF5F5F5)
                                 else -> Color.White
                             }
@@ -491,12 +525,21 @@ fun DailyChallengeScreen(
                             Card(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(containerColor = optionContainerColor),
-                                border = BorderStroke(if (isSelected || isAnswerSubmitted) 2.dp else 1.dp, optionBorderColor),
+                                border = BorderStroke(if (isSelected || isAnswerSubmitted || isMissed) 2.dp else 1.dp, optionBorderColor),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 5.dp)
                                     .clickable(enabled = !isAnswerSubmitted && !isEliminated) {
-                                        selectedOptionIndex = optIndex
+                                        if (isMultiple) {
+                                            val updated = if (currentMultiSel.contains(optIndex)) {
+                                                currentMultiSel - optIndex
+                                            } else {
+                                                currentMultiSel + optIndex
+                                            }
+                                            selectedMultipleAnswers[currentIndex] = updated
+                                        } else {
+                                            selectedSingleAnswers[currentIndex] = optIndex
+                                        }
                                     }
                                     .testTag("daily_challenge_option_$optIndex")
                             ) {
@@ -509,28 +552,50 @@ fun DailyChallengeScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(32.dp)
-                                            .clip(CircleShape)
+                                            .clip(if (isMultiple) RoundedCornerShape(8.dp) else CircleShape)
                                             .background(
-                                                if (isSelected) subjectColor else Color(0xFFF5F5F5)
+                                                when {
+                                                    isSelected -> if (isMultiple) Color(0xFF7E57C2) else subjectColor
+                                                    isMissed -> Color(0xFFFF9800)
+                                                    else -> Color(0xFFF5F5F5)
+                                                }
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = optionLabels.getOrElse(optIndex) { "${optIndex + 1}" },
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isSelected) Color.White else Color.Gray
-                                        )
+                                        if (isMultiple && (isSelected || isMissed)) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = optionLabels.getOrElse(optIndex) { "${optIndex + 1}" },
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) Color.White else Color.Gray
+                                            )
+                                        }
                                     }
 
                                     Spacer(modifier = Modifier.width(12.dp))
 
-                                    Text(
-                                        text = optionText,
-                                        fontSize = 15.sp,
-                                        color = if (isEliminated) Color.Gray else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = optionText,
+                                            fontSize = 15.sp,
+                                            color = if (isEliminated) Color.Gray else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (isMissed) {
+                                            Text(
+                                                text = "【未勾选的正确项】",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFE65100)
+                                            )
+                                        }
+                                    }
 
                                     if (isEliminated && !isAnswerSubmitted) {
                                         Text(
@@ -549,9 +614,10 @@ fun DailyChallengeScreen(
                         if (!isAnswerSubmitted) {
                             Button(
                                 onClick = {
-                                    if (selectedOptionIndex != null) {
+                                    val chosenSet = if (isMultiple) currentMultiSel else currentSingleSel?.let { setOf(it) } ?: emptySet()
+                                    if (chosenSet.isNotEmpty()) {
                                         isAnswerSubmitted = true
-                                        val isCorrect = selectedOptionIndex == currentQuestion.correctOptionIndex
+                                        val isCorrect = currentQuestion.isAnswerCorrect(chosenSet)
                                         answerResults[currentIndex] = isCorrect
                                         if (isCorrect) {
                                             soundPlayer.playCorrect()
@@ -560,7 +626,7 @@ fun DailyChallengeScreen(
                                         }
                                     }
                                 },
-                                enabled = selectedOptionIndex != null,
+                                enabled = hasSelection,
                                 colors = ButtonDefaults.buttonColors(containerColor = subjectColor),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
@@ -569,7 +635,7 @@ fun DailyChallengeScreen(
                                     .testTag("daily_challenge_submit_button")
                             ) {
                                 Text(
-                                    text = "确认答案",
+                                    text = if (isMultiple && hasSelection) "确认答案 (已选${currentMultiSel.size}项)" else if (isMultiple) "请选择所有正确选项" else "确认答案",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -594,13 +660,12 @@ fun DailyChallengeScreen(
                                     onClick = {
                                         if (!isLast) {
                                             currentIndex++
-                                            selectedOptionIndex = null
                                             isAnswerSubmitted = answerResults.getOrNull(currentIndex) != null
                                             hintLevel = 0
                                         } else {
                                             // Finish Challenge!
                                             val correctCount = answerResults.count { it == true }
-                                            val finalScore = ((correctCount.toFloat() / questions.size) * 100).toInt()
+                                            val finalScore = if (questions.isNotEmpty()) ((correctCount.toFloat() / questions.size) * 100).toInt() else 0
                                             val res = onCompleteChallenge(finalScore, correctCount)
                                             completionResult = res
                                             showCompletionDialog = true
@@ -634,6 +699,8 @@ fun DailyChallengeVictoryDialog(
     onGoToPet: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val isReviewMode = result.earnedCoins == 0 && result.earnedDiamonds == 0 && result.earnedExp == 0
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -662,109 +729,140 @@ fun DailyChallengeVictoryDialog(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = "👑", fontSize = 38.sp)
+                    Text(text = if (isReviewMode) "📖" else "👑", fontSize = 38.sp)
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "🎉 每日跨学科挑战通关！",
+                    text = if (isReviewMode) "📖 今日挑战温故完成！" else "🎉 每日跨学科挑战通关！",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = PrimarySun
                 )
 
                 Text(
-                    text = "语数英融会贯通 · 挑战得分 ${result.score} 分",
+                    text = "语数英融会贯通 · 本次得分 ${result.score} 分（答对 ${result.correctCount}/${result.totalCount} 题）",
                     fontSize = 12.sp,
                     color = Color.Gray
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Rare Dress-Up Showcase Card
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
-                    border = BorderStroke(2.dp, Color(0xFFFFB300)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                if (isReviewMode) {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F8E9)),
+                        border = BorderStroke(1.5.dp, Color(0xFF81C784)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFFFF6F00))
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "✨ 荣获稀有限定装扮",
-                                fontSize = 10.sp,
+                                text = "今日挑战已完成 · 本次温故练习不重复发放奖励",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = Color(0xFF2E7D32),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "当前连续挑战保持 ${result.streak} 天 🔥，明天记得继续来解锁更多稀有装扮！",
+                                fontSize = 11.sp,
+                                color = Color(0xFF558B2F),
+                                textAlign = TextAlign.Center
                             )
                         }
+                    }
+                } else {
+                    // Rare Dress-Up Showcase Card
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
+                        border = BorderStroke(2.dp, Color(0xFFFFB300)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFFFF6F00))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "✨ 荣获稀有限定装扮",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
 
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(text = result.rareItem.iconEmoji, fontSize = 48.sp)
-                        Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(text = result.rareItem.iconEmoji, fontSize = 48.sp)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = result.rareItem.name,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFB78103)
+                            )
+                            Text(
+                                text = result.rareItem.description,
+                                fontSize = 11.sp,
+                                color = Color(0xFF8D6E63),
+                                textAlign = TextAlign.Center
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = if (result.isNewRareItemUnlocked) "【已放入萌宠背包，并自动佩戴！】" else "【已拥有该限定装扮，持续保持连胜！】",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF2E7D32)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Bonus currencies
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFF1F8E9))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = result.rareItem.name,
-                            fontSize = 16.sp,
+                            text = "🪙 金币 +${result.earnedCoins}",
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFB78103)
+                            color = Color(0xFFE65100)
                         )
                         Text(
-                            text = result.rareItem.description,
-                            fontSize = 11.sp,
-                            color = Color(0xFF8D6E63),
-                            textAlign = TextAlign.Center
+                            text = "💎 钻石 +${result.earnedDiamonds}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0288D1)
                         )
-
-                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "【已放入萌宠背包，并自动佩戴！】",
-                            fontSize = 11.sp,
+                            text = "🐾 经验 +${result.earnedExp}",
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF2E7D32)
                         )
                     }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Bonus currencies
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFFF1F8E9))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceAround,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "🪙 金币 +${result.earnedCoins}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFE65100)
-                    )
-                    Text(
-                        text = "💎 钻石 +${result.earnedDiamonds}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0288D1)
-                    )
-                    Text(
-                        text = "🐾 经验 +${result.earnedExp}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF2E7D32)
-                    )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

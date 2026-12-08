@@ -97,5 +97,7 @@ data class MistakeItem(
     val isResolved: Boolean = false,
     val subject: Subject = Subject.CHINESE,
     val options: List<String> = emptyList(),
-    val correctOptionIndex: Int = 0
+    val correctOptionIndex: Int = 0,
+    val isMultipleChoice: Boolean = false,
+    val correctOptionIndices: List<Int> = listOf(correctOptionIndex)
 )

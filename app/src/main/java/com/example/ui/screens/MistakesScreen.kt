@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -573,33 +576,6 @@ private fun MistakePracticeDialog(
     onSuccess: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val repositoryQuestion = remember(mistakeItem.questionId) {
-        QuestionRepository.findQuestionById(mistakeItem.questionId)
-    }
-
-    val options = if (mistakeItem.options.isNotEmpty()) mistakeItem.options else repositoryQuestion?.options ?: listOf(mistakeItem.correctAnswer, mistakeItem.studentWrongAnswer)
-    val correctIndex = if (mistakeItem.options.isNotEmpty()) mistakeItem.correctOptionIndex else repositoryQuestion?.correctOptionIndex ?: options.indexOf(mistakeItem.correctAnswer).coerceAtLeast(0)
-
-    var selectedIndex by remember { mutableStateOf<Int?>(null) }
-    var isSubmitted by remember { mutableStateOf(false) }
-    var isAnswerCorrect by remember { mutableStateOf(false) }
-
-    // Hint dialog support
-    var showHint by remember { mutableStateOf(false) }
-    var unlockedHintLevel by remember { mutableIntStateOf(1) }
-
-    if (showHint && repositoryQuestion != null) {
-        HintDialog(
-            question = repositoryQuestion,
-            unlockedHintCount = unlockedHintLevel,
-            onUnlockNextHint = {
-                unlockedHintLevel = (unlockedHintLevel + 1).coerceAtMost(3)
-                soundPlayer?.playHint()
-            },
-            onDismiss = { showHint = false }
-        )
-    }
-
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -610,8 +586,11 @@ private fun MistakePracticeDialog(
                 .padding(6.dp)
                 .testTag("mistake_practice_dialog")
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                // Header
+            Column(
+                modifier = Modifier
+                    .padding(18.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -633,211 +612,338 @@ private fun MistakePracticeDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "来源：${mistakeItem.textbookSource}",
-                    fontSize = 11.sp,
-                    color = SecondarySky,
-                    fontWeight = FontWeight.Bold
+                Spacer(modifier = Modifier.height(6.dp))
+
+                MistakePracticeContent(
+                    mistakeItem = mistakeItem,
+                    soundPlayer = soundPlayer,
+                    onSuccess = onSuccess
                 )
+            }
+        }
+    }
+}
 
-                Spacer(modifier = Modifier.height(10.dp))
+/**
+ * Reusable dialog-free practice body so BatchPracticeDialog does not nest Dialogs.
+ */
+@Composable
+private fun MistakePracticeContent(
+    mistakeItem: MistakeItem,
+    soundPlayer: SoundPlayer?,
+    onSuccess: () -> Unit
+) {
+    val repositoryQuestion = remember(mistakeItem.questionId) {
+        QuestionRepository.findQuestionById(mistakeItem.questionId)
+    }
 
-                // Question card
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFDF5)),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, PrimarySun.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth()
+    val options = if (mistakeItem.options.isNotEmpty()) mistakeItem.options else repositoryQuestion?.options ?: listOf(mistakeItem.correctAnswer, mistakeItem.studentWrongAnswer)
+    val correctIndex = if (mistakeItem.options.isNotEmpty()) mistakeItem.correctOptionIndex else repositoryQuestion?.correctOptionIndex ?: options.indexOf(mistakeItem.correctAnswer).coerceAtLeast(0)
+    val isMultiple = mistakeItem.isMultipleChoice || (repositoryQuestion?.isMultipleChoice == true)
+    val correctIndices = remember(mistakeItem, repositoryQuestion, correctIndex) {
+        when {
+            mistakeItem.isMultipleChoice && mistakeItem.correctOptionIndices.isNotEmpty() -> mistakeItem.correctOptionIndices.toSet()
+            repositoryQuestion?.isMultipleChoice == true && repositoryQuestion.correctOptionIndices.isNotEmpty() -> repositoryQuestion.correctOptionIndices.toSet()
+            else -> setOf(correctIndex)
+        }
+    }
+
+    var selectedSingleIndex by remember(mistakeItem.questionId) { mutableStateOf<Int?>(null) }
+    var selectedMultipleIndices by remember(mistakeItem.questionId) { mutableStateOf<Set<Int>>(emptySet()) }
+    var isSubmitted by remember(mistakeItem.questionId) { mutableStateOf(false) }
+    var isAnswerCorrect by remember(mistakeItem.questionId) { mutableStateOf(false) }
+
+    // Hint dialog support
+    var showHint by remember(mistakeItem.questionId) { mutableStateOf(false) }
+    var unlockedHintLevel by remember(mistakeItem.questionId) { mutableIntStateOf(1) }
+
+    if (showHint && repositoryQuestion != null) {
+        HintDialog(
+            question = repositoryQuestion,
+            unlockedHintCount = unlockedHintLevel,
+            onUnlockNextHint = {
+                unlockedHintLevel = (unlockedHintLevel + 1).coerceAtMost(3)
+                soundPlayer?.playHint()
+            },
+            onDismiss = { showHint = false }
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "来源：${mistakeItem.textbookSource}",
+                fontSize = 11.sp,
+                color = SecondarySky,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (isMultiple) Color(0xFFEDE7F6) else Color(0xFFE3F2FD))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = if (isMultiple) "多选题" else "单选题",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isMultiple) Color(0xFF5E35B1) else Color(0xFF0288D1)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Question card
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFDF5)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, PrimarySun.copy(alpha = 0.3f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    text = mistakeItem.questionText,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        // Hint button if repository question exists
+        if (repositoryQuestion != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(JoyYellow.copy(alpha = 0.25f))
+                        .clickable { showHint = true }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Lightbulb,
+                            contentDescription = null,
+                            tint = Color(0xFFF57F17),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = mistakeItem.questionText,
-                            fontSize = 16.sp,
+                            text = "💡 知识点锦囊提示",
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF57F17)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Options
+        val labels = listOf("A", "B", "C", "D", "E", "F")
+        options.forEachIndexed { idx, optText ->
+            val isOptSelected = if (isMultiple) {
+                selectedMultipleIndices.contains(idx)
+            } else {
+                selectedSingleIndex == idx
+            }
+            val isCorrectOpt = correctIndices.contains(idx)
+            val isMissed = isSubmitted && isMultiple && isCorrectOpt && !isOptSelected
+
+            val optBg = when {
+                isSubmitted && isCorrectOpt && (isOptSelected || !isMultiple) -> CorrectLight
+                isSubmitted && isOptSelected && !isCorrectOpt -> WrongLight
+                isMissed -> Color(0xFFFFFDE7)
+                isOptSelected -> if (isMultiple) Color(0xFFEDE7F6) else PrimarySun.copy(alpha = 0.15f)
+                else -> Color(0xFFFAFAFA)
+            }
+
+            val optBorder = when {
+                isSubmitted && isCorrectOpt && (isOptSelected || !isMultiple) -> CorrectGreen
+                isSubmitted && isOptSelected && !isCorrectOpt -> WrongRed
+                isMissed -> Color(0xFFFF9800)
+                isOptSelected -> if (isMultiple) Color(0xFF7E57C2) else PrimarySun
+                else -> Color(0xFFE0E0E0)
+            }
+
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = optBg),
+                border = androidx.compose.foundation.BorderStroke(if (isOptSelected || isSubmitted || isMissed) 2.dp else 1.dp, optBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .clickable(enabled = !isSubmitted) {
+                        if (isMultiple) {
+                            selectedMultipleIndices = if (selectedMultipleIndices.contains(idx)) {
+                                selectedMultipleIndices - idx
+                            } else {
+                                selectedMultipleIndices + idx
+                            }
+                        } else {
+                            selectedSingleIndex = idx
+                        }
+                    }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(if (isMultiple) RoundedCornerShape(6.dp) else CircleShape)
+                            .background(
+                                when {
+                                    isOptSelected -> if (isMultiple) Color(0xFF7E57C2) else PrimarySun
+                                    isMissed -> Color(0xFFFF9800)
+                                    else -> Color(0xFFE0E0E0)
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isMultiple && (isOptSelected || isMissed)) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Text(
+                                text = labels.getOrElse(idx) { "?" },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isOptSelected) Color.White else Color.DarkGray
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = optText,
+                            fontSize = 14.sp,
+                            fontWeight = if (isOptSelected) FontWeight.Bold else FontWeight.Normal,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                    }
-                }
-
-                // Hint button if repository question exists
-                if (repositoryQuestion != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(JoyYellow.copy(alpha = 0.25f))
-                                .clickable { showHint = true }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Lightbulb,
-                                    contentDescription = null,
-                                    tint = Color(0xFFF57F17),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "💡 知识点锦囊提示",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFF57F17)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Options
-                val labels = listOf("A", "B", "C", "D")
-                options.forEachIndexed { idx, optText ->
-                    val isOptSelected = selectedIndex == idx
-                    val isCorrectOpt = idx == correctIndex
-
-                    val optBg = when {
-                        isSubmitted && isCorrectOpt -> CorrectLight
-                        isSubmitted && isOptSelected && !isCorrectOpt -> WrongLight
-                        isOptSelected -> PrimarySun.copy(alpha = 0.15f)
-                        else -> Color(0xFFFAFAFA)
-                    }
-
-                    val optBorder = when {
-                        isSubmitted && isCorrectOpt -> CorrectGreen
-                        isSubmitted && isOptSelected && !isCorrectOpt -> WrongRed
-                        isOptSelected -> PrimarySun
-                        else -> Color(0xFFE0E0E0)
-                    }
-
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = optBg),
-                        border = androidx.compose.foundation.BorderStroke(if (isOptSelected || isSubmitted) 2.dp else 1.dp, optBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clickable(enabled = !isSubmitted) { selectedIndex = idx }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isOptSelected) PrimarySun else Color(0xFFE0E0E0)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = labels.getOrElse(idx) { "?" },
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isOptSelected) Color.White else Color.DarkGray
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
+                        if (isMissed) {
                             Text(
-                                text = optText,
-                                fontSize = 14.sp,
-                                fontWeight = if (isOptSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Success or Retry Feedback
-                if (isSubmitted) {
-                    if (isAnswerCorrect) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFE8F5E9))
-                                .padding(10.dp)
-                        ) {
-                            Text(
-                                text = "🎉 太棒啦！二次练习回答完全正确！该错题已被彻底攻克，奖励 +20 金币 & +15 经验！",
-                                fontSize = 12.sp,
+                                text = "【未勾选的正确项】",
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = CorrectGreen
+                                color = Color(0xFFE65100)
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Success or Retry Feedback
+        if (isSubmitted) {
+            if (isAnswerCorrect) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFE8F5E9))
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = "🎉 太棒啦！二次练习回答完全正确！该错题已被彻底攻克，奖励 +20 金币 & +15 经验！",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CorrectGreen
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFFFEBEE))
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = "💡 哎呀还是做错了，正确答案是：${mistakeItem.correctAnswer}。别气馁，仔细阅读解析再试一次！",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = WrongRed
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        // Bottom Action
+        val hasSelection = if (isMultiple) selectedMultipleIndices.isNotEmpty() else selectedSingleIndex != null
+        if (!isSubmitted) {
+            Button(
+                onClick = {
+                    if (!hasSelection) return@Button
+                    isSubmitted = true
+                    isAnswerCorrect = if (isMultiple) {
+                        selectedMultipleIndices == correctIndices
                     } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFFFEBEE))
-                                .padding(10.dp)
-                        ) {
-                            Text(
-                                text = "💡 哎呀还是做错了，正确答案是：${mistakeItem.correctAnswer}。别气馁，仔细阅读解析再试一次！",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = WrongRed
-                            )
-                        }
+                        selectedSingleIndex == correctIndex
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
-                }
-
-                // Bottom Action
-                if (!isSubmitted) {
-                    Button(
-                        onClick = {
-                            val selected = selectedIndex ?: return@Button
-                            isSubmitted = true
-                            isAnswerCorrect = selected == correctIndex
-                            if (isAnswerCorrect) {
-                                soundPlayer?.playCorrect()
-                            } else {
-                                soundPlayer?.playWrong()
-                            }
-                        },
-                        enabled = selectedIndex != null,
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimarySun),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                    ) {
-                        Text(text = "提交重做答案", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    if (isAnswerCorrect) {
+                        soundPlayer?.playCorrect()
+                    } else {
+                        soundPlayer?.playWrong()
                     }
-                } else {
-                    Button(
-                        onClick = {
-                            if (isAnswerCorrect) {
-                                onSuccess()
-                            } else {
-                                isSubmitted = false
-                                selectedIndex = null
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isAnswerCorrect) CorrectGreen else PrimarySun
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                    ) {
-                        Text(
-                            text = if (isAnswerCorrect) "完成练习，标记已攻克 ✨" else "再试一次 🔄",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                },
+                enabled = hasSelection,
+                colors = ButtonDefaults.buttonColors(containerColor = PrimarySun),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+            ) {
+                Text(
+                    text = if (isMultiple && hasSelection) "提交重做答案 (已选${selectedMultipleIndices.size}项)" else "提交重做答案",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        } else {
+            Button(
+                onClick = {
+                    if (isAnswerCorrect) {
+                        onSuccess()
+                    } else {
+                        isSubmitted = false
+                        selectedSingleIndex = null
+                        selectedMultipleIndices = emptySet()
                     }
-                }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isAnswerCorrect) CorrectGreen else PrimarySun
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+            ) {
+                Text(
+                    text = if (isAnswerCorrect) "完成练习，标记已攻克 ✨" else "再试一次 🔄",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -869,7 +975,11 @@ private fun BatchPracticeDialog(
                 .padding(4.dp)
                 .testTag("batch_practice_dialog")
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
+            Column(
+                modifier = Modifier
+                    .padding(18.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 if (!isCompleted && currentItem != null) {
                     // Header with progress
                     Row(
@@ -902,28 +1012,45 @@ private fun BatchPracticeDialog(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Embedded practice block
-                    MistakePracticeDialog(
-                        mistakeItem = currentItem,
-                        soundPlayer = soundPlayer,
-                        onSuccess = {
-                            onResolveItem(currentItem.questionId)
-                            solvedCount++
+                    // Embedded practice block keyed by questionId (no nested Dialog)
+                    key(currentItem.questionId) {
+                        MistakePracticeContent(
+                            mistakeItem = currentItem,
+                            soundPlayer = soundPlayer,
+                            onSuccess = {
+                                onResolveItem(currentItem.questionId)
+                                solvedCount++
+                                if (currentIndex < items.size - 1) {
+                                    currentIndex++
+                                } else {
+                                    isCompleted = true
+                                    soundPlayer?.playVictory()
+                                }
+                            }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    OutlinedButton(
+                        onClick = {
                             if (currentIndex < items.size - 1) {
                                 currentIndex++
                             } else {
                                 isCompleted = true
-                                soundPlayer?.playVictory()
                             }
                         },
-                        onDismiss = {
-                            if (currentIndex < items.size - 1) {
-                                currentIndex++
-                            } else {
-                                isCompleted = true
-                            }
-                        }
-                    )
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                    ) {
+                        Text(
+                            text = if (currentIndex < items.size - 1) "跳过此题 ➡️" else "结束本轮练习",
+                            fontSize = 13.sp,
+                            color = Color.Gray
+                        )
+                    }
                 } else {
                     // Completion Celebration
                     Column(

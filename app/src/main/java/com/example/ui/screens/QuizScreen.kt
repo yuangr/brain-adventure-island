@@ -107,7 +107,8 @@ fun QuizScreen(
     onOpenBonusChest: () -> Int,
     onExitQuiz: () -> Unit,
     consecutiveStreak: Int = 0,
-    onAnswerEvaluated: (Boolean) -> Unit = {}
+    onAnswerEvaluated: (Boolean) -> Unit = {},
+    onNextStage: (() -> Unit)? = null
 ) {
     var currentIndex by remember { mutableIntStateOf(0) }
     val currentQuestion = questions.getOrNull(currentIndex)
@@ -123,7 +124,8 @@ fun QuizScreen(
 
     // 每题独立的45秒倒计时
     val questionTimeLimitSeconds = 45
-    var remainingSeconds by remember(currentIndex) { mutableIntStateOf(questionTimeLimitSeconds) }
+    var retryVersion by remember { mutableIntStateOf(0) }
+    var remainingSeconds by remember(currentIndex, retryVersion) { mutableIntStateOf(questionTimeLimitSeconds) }
 
     // 记录各题答题正确状态（用于底部关卡进度点指示：true=对, false=错, null=未答）
     val questionResults = remember { mutableStateMapOf<Int, Boolean>() }
@@ -156,8 +158,8 @@ fun QuizScreen(
     }
 
     // 题目倒计时逻辑（打开弹窗或提交答案后暂停）
-    LaunchedEffect(currentIndex, isAnswerSubmitted, showHintDialog, showExitConfirmDialog, showRewardDialog) {
-        if (!isAnswerSubmitted && !showHintDialog && !showExitConfirmDialog && !showRewardDialog) {
+    LaunchedEffect(currentIndex, retryVersion, isAnswerSubmitted, showHintDialog, showExitConfirmDialog, showRewardDialog, currentQuestion) {
+        if (currentQuestion != null && !isAnswerSubmitted && !showHintDialog && !showExitConfirmDialog && !showRewardDialog) {
             while (remainingSeconds > 0) {
                 delay(1000L)
                 remainingSeconds -= 1
@@ -170,28 +172,28 @@ fun QuizScreen(
                 onAnswerEvaluated(false)
                 questionResults[currentIndex] = false
 
-                if (currentQuestion != null) {
-                    onRecordMistake(
-                        MistakeItem(
-                            questionId = currentQuestion.id,
-                            questionText = currentQuestion.questionText,
-                            textbookSource = currentQuestion.textbookSource,
-                            studentWrongAnswer = "（答题超时）",
-                            correctAnswer = if (currentQuestion.isMultipleChoice) {
-                                currentQuestion.correctOptionIndices.joinToString("、") {
-                                    currentQuestion.options.getOrElse(it) { "" }
-                                }
-                            } else {
-                                currentQuestion.options.getOrElse(currentQuestion.correctOptionIndex) { "" }
-                            },
-                            explanation = currentQuestion.hint3DetailedSolution,
-                            timestamp = System.currentTimeMillis(),
-                            subject = currentQuestion.subject,
-                            options = currentQuestion.options,
-                            correctOptionIndex = currentQuestion.correctOptionIndex
-                        )
+                onRecordMistake(
+                    MistakeItem(
+                        questionId = currentQuestion.id,
+                        questionText = currentQuestion.questionText,
+                        textbookSource = currentQuestion.textbookSource,
+                        studentWrongAnswer = "（答题超时）",
+                        correctAnswer = if (currentQuestion.isMultipleChoice) {
+                            currentQuestion.correctOptionIndices.joinToString("、") {
+                                currentQuestion.options.getOrElse(it) { "" }
+                            }
+                        } else {
+                            currentQuestion.options.getOrElse(currentQuestion.correctOptionIndex) { "" }
+                        },
+                        explanation = currentQuestion.hint3DetailedSolution,
+                        timestamp = System.currentTimeMillis(),
+                        subject = currentQuestion.subject,
+                        options = currentQuestion.options,
+                        correctOptionIndex = currentQuestion.correctOptionIndex,
+                        isMultipleChoice = currentQuestion.isMultipleChoice,
+                        correctOptionIndices = currentQuestion.correctOptionIndices
                     )
-                }
+                )
             }
         }
     }
@@ -242,17 +244,23 @@ fun QuizScreen(
 
     // 关卡通关奖励结算弹窗
     if (showRewardDialog) {
+        val dialogCoins = if (earnedStars > 0) 80 + earnedStars * 20 else 0
+        val dialogExp = if (earnedStars > 0) 40 + earnedStars * 15 else 10
         RewardDialog(
             stars = earnedStars,
-            coinsEarned = 80 + earnedStars * 20,
-            expEarned = 40 + earnedStars * 15,
+            coinsEarned = dialogCoins,
+            expEarned = dialogExp,
             onOpenChest = {
                 soundPlayer.playChestOpen()
                 onOpenBonusChest()
             },
             onNextLevel = {
                 showRewardDialog = false
-                onExitQuiz()
+                if (onNextStage != null) {
+                    onNextStage()
+                } else {
+                    onExitQuiz()
+                }
             },
             onRetryLevel = {
                 showRewardDialog = false
@@ -264,11 +272,13 @@ fun QuizScreen(
                 correctCount = 0
                 questionHintLevels.clear()
                 questionResults.clear()
+                retryVersion += 1
             },
             onBackToMap = {
                 showRewardDialog = false
                 onExitQuiz()
-            }
+            },
+            hasNextLevel = stageInfo.levelNumber < 5 && onNextStage != null
         )
     }
 
@@ -558,7 +568,9 @@ fun QuizScreen(
                                             timestamp = System.currentTimeMillis(),
                                             subject = currentQuestion.subject,
                                             options = currentQuestion.options,
-                                            correctOptionIndex = currentQuestion.correctOptionIndex
+                                            correctOptionIndex = currentQuestion.correctOptionIndex,
+                                            isMultipleChoice = currentQuestion.isMultipleChoice,
+                                            correctOptionIndices = currentQuestion.correctOptionIndices
                                         )
                                     )
                                 }
@@ -604,8 +616,8 @@ fun QuizScreen(
                                     if (earnedStars > 0) {
                                         soundPlayer.playVictory()
                                     }
-                                    val coins = 80 + earnedStars * 20
-                                    val exp = 40 + earnedStars * 15
+                                    val coins = if (earnedStars > 0) 80 + earnedStars * 20 else 0
+                                    val exp = if (earnedStars > 0) 40 + earnedStars * 15 else 10
                                     onSaveResult(earnedStars, coins, exp)
                                     showRewardDialog = true
                                 }

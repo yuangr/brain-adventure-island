@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ProgressManager
 import com.example.data.QuestionRepository
+import com.example.data.db.toDomainModel
+import com.example.data.db.toEntity
 import com.example.model.Grade
 import com.example.model.Subject
 import org.junit.Assert.assertEquals
@@ -380,6 +382,167 @@ class ExampleRobolectricTest {
         assertTrue(multiChoice.isAnswerCorrect(setOf(0, 1, 2)))
         org.junit.Assert.assertFalse(multiChoice.isAnswerCorrect(setOf(0, 1))) // incomplete
         org.junit.Assert.assertFalse(multiChoice.isAnswerCorrect(setOf(0, 1, 2, 3))) // extra wrong option
+    }
+
+    @Test
+    fun `test zero star stage result does not unlock next level or increment stage_clear`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("quest_learning_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val manager = ProgressManager(context)
+        val initialCoins = manager.coins.value
+        val beforeClearCount = prefs.getInt("badge_stage_clear", 0)
+
+        manager.saveStageResult(grade = 1, subject = Subject.CHINESE, levelNumber = 1, starsEarned = 0, coinsEarned = 0, expEarned = 10)
+
+        assertEquals(0, manager.getStageStars(1, Subject.CHINESE, 1))
+        org.junit.Assert.assertFalse(manager.isStageUnlocked(1, Subject.CHINESE, 2))
+        assertEquals(initialCoins, manager.coins.value)
+        assertEquals(beforeClearCount, prefs.getInt("badge_stage_clear", 0))
+    }
+
+    @Test
+    fun `test daily challenge second completion on same day gives zero rewards and preserves streak`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("quest_learning_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val manager = ProgressManager(context)
+        val firstResult = manager.completeDailyChallenge(score = 83, correctCount = 5)
+        assertEquals(150, firstResult.earnedCoins)
+        assertEquals(8, firstResult.earnedDiamonds)
+        assertEquals(1, firstResult.streak)
+
+        val coinsAfterFirst = manager.coins.value
+        val diamondsAfterFirst = manager.diamonds.value
+
+        // Replay / review on the same day should NOT re-award or reset streak
+        val replayResult = manager.completeDailyChallenge(score = 100, correctCount = 6)
+        assertEquals(0, replayResult.earnedCoins)
+        assertEquals(0, replayResult.earnedDiamonds)
+        assertEquals(0, replayResult.earnedExp)
+        assertEquals(1, replayResult.streak)
+        org.junit.Assert.assertFalse(replayResult.isNewRareItemUnlocked)
+        assertEquals(coinsAfterFirst, manager.coins.value)
+        assertEquals(diamondsAfterFirst, manager.diamonds.value)
+        assertEquals(100, manager.dailyChallengeTask.value.score)
+    }
+
+    @Test
+    fun `test daily check-in currentCycleDay advances for next unclaimed day and resets on broken streak`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("quest_learning_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val cal = java.util.Calendar.getInstance()
+        cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+        val yesterday = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(cal.time)
+
+        // Yesterday claimed day 1 -> today unclaimed should show cycleDay = 2
+        prefs.edit()
+            .putString("last_checkin_date", yesterday)
+            .putInt("checkin_streak", 1)
+            .putInt("total_checkin_days", 1)
+            .apply()
+        val managerNextDay = ProgressManager(context)
+        assertEquals(2, managerNextDay.checkInState.value.currentCycleDay)
+        org.junit.Assert.assertFalse(managerNextDay.checkInState.value.hasCheckedInToday)
+
+        // Yesterday claimed day 7 -> today unclaimed should wrap to cycleDay = 1
+        prefs.edit()
+            .putString("last_checkin_date", yesterday)
+            .putInt("checkin_streak", 7)
+            .apply()
+        val managerWrap = ProgressManager(context)
+        assertEquals(1, managerWrap.checkInState.value.currentCycleDay)
+
+        // Broken streak (2 days ago) -> resets to streak 0, cycleDay 1
+        cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+        val twoDaysAgo = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(cal.time)
+        prefs.edit()
+            .putString("last_checkin_date", twoDaysAgo)
+            .putInt("checkin_streak", 5)
+            .apply()
+        val managerBroken = ProgressManager(context)
+        assertEquals(0, managerBroken.checkInState.value.currentStreak)
+        assertEquals(1, managerBroken.checkInState.value.currentCycleDay)
+    }
+
+    @Test
+    fun `test multiple choice mistake persistence round-trip`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("quest_learning_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val manager = ProgressManager(context)
+        val mistake = com.example.model.MistakeItem(
+            questionId = "MULTI_MISTAKE_1",
+            questionText = "【多选题】测试多选错题",
+            textbookSource = "测试教材",
+            studentWrongAnswer = "选项C",
+            correctAnswer = "选项A、选项B",
+            explanation = "解析",
+            timestamp = System.currentTimeMillis(),
+            subject = Subject.CHINESE,
+            options = listOf("选项A", "选项B", "选项C", "选项D"),
+            correctOptionIndex = 0,
+            isMultipleChoice = true,
+            correctOptionIndices = listOf(0, 1)
+        )
+        manager.recordMistake(mistake)
+
+        // Reload from SharedPreferences via a new ProgressManager instance
+        val reloaded = ProgressManager(context)
+        val item = reloaded.mistakes.value.find { it.questionId == "MULTI_MISTAKE_1" }
+        assertTrue(item != null)
+        assertEquals(true, item?.isMultipleChoice)
+        assertEquals(listOf(0, 1), item?.correctOptionIndices)
+    }
+
+    @Test
+    fun `test all 90 stages have at least 2 valid questions and disjoint eliminatedOptionIndices`() {
+        val all = QuestionRepository.getAllQuestions()
+        assertEquals(all.size, all.map { it.id }.distinct().size)
+
+        for (grade in 1..6) {
+            for (subject in Subject.entries) {
+                for (level in 1..5) {
+                    val stageQuestions = QuestionRepository.getQuestions(grade, subject, level)
+                        .filter { it.grade == grade && it.subject == subject && it.levelNumber == level }
+                    assertTrue(
+                        "Stage G${grade}_${subject.name}_L$level should have >= 2 questions",
+                        stageQuestions.size >= 2
+                    )
+                    for (q in stageQuestions) {
+                        assertEquals("Options count for ${q.id}", 4, q.options.size)
+                        val correctSet = if (q.isMultipleChoice) {
+                            q.correctOptionIndices.toSet()
+                        } else {
+                            setOf(q.correctOptionIndex)
+                        }
+                        assertTrue("Valid correct indices for ${q.id}", correctSet.isNotEmpty() && correctSet.all { it in 0..3 })
+                        assertTrue(
+                            "Eliminated indices overlap correct answer for ${q.id}",
+                            q.eliminatedOptionIndices.none { it in correctSet }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `test Room Question entity toDomainModel preserves single and multiple choice without shuffling`() {
+        val originalMulti = QuestionRepository.findQuestionById("G1_CHI_L1_5_MULTI")!!
+        val entity = originalMulti.toEntity()
+        val restored = entity.toDomainModel()
+
+        assertEquals(originalMulti.id, restored.id)
+        assertEquals(originalMulti.options, restored.options)
+        assertEquals(originalMulti.isMultipleChoice, restored.isMultipleChoice)
+        assertEquals(originalMulti.correctOptionIndices, restored.correctOptionIndices)
+        assertEquals(originalMulti.eliminatedOptionIndices, restored.eliminatedOptionIndices)
     }
 }
 

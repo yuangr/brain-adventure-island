@@ -35,6 +35,14 @@ import org.json.JSONObject
 class ProgressManager(context: Context) {
 
     private val prefs: SharedPreferences = context.getSharedPreferences("quest_learning_prefs", Context.MODE_PRIVATE)
+    private val defaultOwnedShopItems = setOf("item_hat_1", "item_prop_1")
+
+    private val _progressVersion = MutableStateFlow(0)
+    val progressVersion: StateFlow<Int> = _progressVersion.asStateFlow()
+
+    private fun bumpProgressVersion() {
+        _progressVersion.value += 1
+    }
 
     private val _coins = MutableStateFlow(prefs.getInt("coins", 150))
     val coins: StateFlow<Int> = _coins.asStateFlow()
@@ -110,6 +118,7 @@ class ProgressManager(context: Context) {
         prefs.edit().putInt("selected_grade", grade.gradeNumber).apply()
         _currentGrade.value = grade
         _dailyChallengeTask.value = loadDailyChallengeTask()
+        _badges.value = loadBadges()
     }
 
     fun selectSubject(subject: Subject) {
@@ -128,20 +137,30 @@ class ProgressManager(context: Context) {
     }
 
     fun saveStageResult(grade: Int, subject: Subject, levelNumber: Int, starsEarned: Int, coinsEarned: Int, expEarned: Int) {
-        val oldStars = getStageStars(grade, subject, levelNumber)
-        if (starsEarned > oldStars) {
-            prefs.edit().putInt("stars_${grade}_${subject.name}_$levelNumber", starsEarned).apply()
+        if (starsEarned > 0) {
+            val oldStars = getStageStars(grade, subject, levelNumber)
+            val editor = prefs.edit()
+            if (starsEarned > oldStars) {
+                editor.putInt("stars_${grade}_${subject.name}_$levelNumber", starsEarned)
+            }
+            if (levelNumber < 5) {
+                editor.putBoolean("unlocked_${grade}_${subject.name}_${levelNumber + 1}", true)
+            }
+            editor.apply()
+            updateBadgeProgress("stage_clear", 1)
+            if (starsEarned == 3) {
+                updateBadgeProgress("three_stars", 1)
+            }
         }
-        // Unlock next stage
-        prefs.edit().putBoolean("unlocked_${grade}_${subject.name}_${levelNumber + 1}", true).apply()
 
-        addCoins(coinsEarned)
-        addMascotExp(expEarned)
-        updateBadgeProgress("stage_clear", 1)
-        if (starsEarned == 3) {
-            updateBadgeProgress("three_stars", 1)
+        if (coinsEarned > 0) {
+            addCoins(coinsEarned)
+        }
+        if (expEarned > 0) {
+            addMascotExp(expEarned)
         }
         checkAndUnlockAchievements()
+        bumpProgressVersion()
     }
 
     fun getLearningStats(grade: Grade = _currentGrade.value): OverallLearningStats {
@@ -269,13 +288,25 @@ class ProgressManager(context: Context) {
 
     private fun loadCheckInState(): CheckInState {
         val today = getTodayDateString()
+        val yesterday = getYesterdayDateString()
         val lastDate = prefs.getString("last_checkin_date", null)
-        val streak = prefs.getInt("checkin_streak", 0)
+        val hasCheckedInToday = (lastDate == today)
+        val savedStreak = prefs.getInt("checkin_streak", 0)
         val totalDays = prefs.getInt("total_checkin_days", 0)
-        val cycleDay = prefs.getInt("checkin_cycle_day", 1).coerceIn(1, 7)
+
+        val effectiveStreak = when {
+            hasCheckedInToday -> savedStreak.coerceAtLeast(1)
+            lastDate == yesterday -> savedStreak
+            else -> 0
+        }
+        val cycleDay = when {
+            hasCheckedInToday -> ((effectiveStreak - 1) % 7) + 1
+            lastDate == yesterday -> (effectiveStreak % 7) + 1
+            else -> 1
+        }
         return CheckInState(
-            currentStreak = streak,
-            hasCheckedInToday = lastDate == today,
+            currentStreak = effectiveStreak,
+            hasCheckedInToday = hasCheckedInToday,
             lastCheckInDate = lastDate,
             totalCheckInDays = totalDays,
             currentCycleDay = cycleDay
@@ -336,7 +367,7 @@ class ProgressManager(context: Context) {
     }
 
     fun unlockExclusiveItem(id: String, name: String, category: String) {
-        val ownedSet = prefs.getStringSet("owned_shop_items", mutableSetOf())?.toMutableSet() ?: mutableSetOf()
+        val ownedSet = (prefs.getStringSet("owned_shop_items", defaultOwnedShopItems) ?: defaultOwnedShopItems).toMutableSet()
         ownedSet.add(id)
         prefs.edit().putStringSet("owned_shop_items", ownedSet).apply()
         _shopItems.value = loadShopItems()
@@ -426,6 +457,7 @@ class ProgressManager(context: Context) {
         if (current.none { it.questionId == item.questionId }) {
             current.add(0, item)
             saveMistakes(current)
+            bumpProgressVersion()
         }
     }
 
@@ -434,6 +466,7 @@ class ProgressManager(context: Context) {
             if (it.questionId == questionId) it.copy(isResolved = true) else it
         }
         saveMistakes(current)
+        bumpProgressVersion()
     }
 
     private fun saveMistakes(list: List<MistakeItem>) {
@@ -453,6 +486,10 @@ class ProgressManager(context: Context) {
                 it.options.forEach { opt -> optArr.put(opt) }
                 put("options", optArr)
                 put("correctOptionIndex", it.correctOptionIndex)
+                put("isMultipleChoice", it.isMultipleChoice)
+                val correctIdxArr = JSONArray()
+                it.correctOptionIndices.forEach { idx -> correctIdxArr.put(idx) }
+                put("correctOptionIndices", correctIdxArr)
             }
             array.put(obj)
         }
@@ -476,6 +513,15 @@ class ProgressManager(context: Context) {
                         optList.add(optArr.getString(j))
                     }
                 }
+                val correctOptIdx = obj.optInt("correctOptionIndex", 0)
+                val isMulti = obj.optBoolean("isMultipleChoice", false)
+                val correctIdxArr = obj.optJSONArray("correctOptionIndices")
+                val correctIdxList = mutableListOf<Int>()
+                if (correctIdxArr != null) {
+                    for (j in 0 until correctIdxArr.length()) {
+                        correctIdxList.add(correctIdxArr.getInt(j))
+                    }
+                }
                 list.add(
                     MistakeItem(
                         questionId = obj.optString("questionId"),
@@ -488,18 +534,22 @@ class ProgressManager(context: Context) {
                         isResolved = obj.optBoolean("isResolved", false),
                         subject = subj,
                         options = optList,
-                        correctOptionIndex = obj.optInt("correctOptionIndex", 0)
+                        correctOptionIndex = correctOptIdx,
+                        isMultipleChoice = isMulti,
+                        correctOptionIndices = if (correctIdxList.isNotEmpty()) correctIdxList else listOf(correctOptIdx)
                     )
                 )
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            android.util.Log.w("ProgressManager", "Failed to parse mistakes JSON", e)
+        }
         return list
     }
 
     fun buyShopItem(item: PetShopItem): Boolean {
         if (item.isOwned) return true
         if (spendCoins(item.price)) {
-            val ownedSet = prefs.getStringSet("owned_shop_items", mutableSetOf())?.toMutableSet() ?: mutableSetOf()
+            val ownedSet = (prefs.getStringSet("owned_shop_items", defaultOwnedShopItems) ?: defaultOwnedShopItems).toMutableSet()
             ownedSet.add(item.id)
             prefs.edit().putStringSet("owned_shop_items", ownedSet).apply()
 
@@ -514,7 +564,7 @@ class ProgressManager(context: Context) {
     }
 
     private fun loadShopItems(): List<PetShopItem> {
-        val ownedSet = prefs.getStringSet("owned_shop_items", setOf("item_hat_1", "item_prop_1")) ?: setOf("item_hat_1", "item_prop_1")
+        val ownedSet = prefs.getStringSet("owned_shop_items", defaultOwnedShopItems) ?: defaultOwnedShopItems
         val baseItems = listOf(
             PetShopItem("item_hat_1", "状元帽", "帽子", "🎓", 0, "博学多才的状元标志", isOwned = true),
             PetShopItem("item_hat_2", "魔法巫师帽", "帽子", "🧙", 80, "充满智慧魔法的星芒帽", isOwned = ownedSet.contains("item_hat_2")),
@@ -542,7 +592,7 @@ class ProgressManager(context: Context) {
         val correctCount = prefs.getInt("daily_challenge_correct_$today", 0)
         val streak = prefs.getInt("daily_challenge_streak", 0)
 
-        val ownedSet = prefs.getStringSet("owned_shop_items", setOf()) ?: emptySet()
+        val ownedSet = prefs.getStringSet("owned_shop_items", defaultOwnedShopItems) ?: defaultOwnedShopItems
         val unownedRare = RareDressUpRewards.allRareItems.find { !ownedSet.contains(it.id) }
             ?: RareDressUpRewards.allRareItems[Math.abs(today.hashCode()) % RareDressUpRewards.allRareItems.size]
 
@@ -562,16 +612,41 @@ class ProgressManager(context: Context) {
     fun completeDailyChallenge(score: Int, correctCount: Int): DailyChallengeRewardResult {
         val today = getTodayDateString()
         val yesterday = getYesterdayDateString()
-        val lastDate = prefs.getString("last_daily_challenge_date", null)
+        val alreadyCompletedToday = prefs.getBoolean("daily_challenge_completed_$today", false)
         val currentStreak = prefs.getInt("daily_challenge_streak", 0)
+        val totalQuestions = 6
+
+        if (alreadyCompletedToday) {
+            val existingScore = prefs.getInt("daily_challenge_score_$today", 0)
+            if (score > existingScore) {
+                prefs.edit()
+                    .putInt("daily_challenge_score_$today", score)
+                    .putInt("daily_challenge_correct_$today", correctCount)
+                    .apply()
+                _dailyChallengeTask.value = loadDailyChallengeTask()
+            }
+            val currentTask = _dailyChallengeTask.value
+            return DailyChallengeRewardResult(
+                score = score,
+                correctCount = correctCount,
+                totalCount = totalQuestions,
+                earnedCoins = 0,
+                earnedDiamonds = 0,
+                earnedExp = 0,
+                rareItem = currentTask.rewardItem,
+                streak = currentStreak,
+                isNewRareItemUnlocked = false
+            )
+        }
+
+        val lastDate = prefs.getString("last_daily_challenge_date", null)
         val newStreak = if (lastDate == yesterday) currentStreak + 1 else 1
 
-        val totalQuestions = 6
         val earnedCoins = 150
         val earnedDiamonds = 8
         val earnedExp = 100
 
-        val ownedSet = prefs.getStringSet("owned_shop_items", mutableSetOf())?.toMutableSet() ?: mutableSetOf()
+        val ownedSet = (prefs.getStringSet("owned_shop_items", defaultOwnedShopItems) ?: defaultOwnedShopItems).toMutableSet()
         val unownedRare = RareDressUpRewards.allRareItems.find { !ownedSet.contains(it.id) }
         val awardedRare = unownedRare ?: RareDressUpRewards.allRareItems[Math.abs(today.hashCode()) % RareDressUpRewards.allRareItems.size]
         val isNewRare = unownedRare != null
@@ -901,5 +976,6 @@ class ProgressManager(context: Context) {
         val currentVal = prefs.getInt("badge_$key", 0) + increment
         prefs.edit().putInt("badge_$key", currentVal).apply()
         checkAndUnlockAchievements()
+        bumpProgressVersion()
     }
 }

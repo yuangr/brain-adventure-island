@@ -25,6 +25,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,8 +55,10 @@ fun StatsScreen(
     progressManager: ProgressManager,
     mascot: Mascot
 ) {
+    val progressVersion by progressManager.progressVersion.collectAsState()
+    val mistakes by progressManager.mistakes.collectAsState()
     var selectedGrade by remember { mutableStateOf(progressManager.currentGrade.value) }
-    val stats = remember(selectedGrade, progressManager.coins.value) {
+    val stats = remember(selectedGrade, progressVersion, mistakes) {
         progressManager.getLearningStats(selectedGrade)
     }
 
