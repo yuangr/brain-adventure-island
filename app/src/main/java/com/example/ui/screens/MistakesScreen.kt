@@ -1406,7 +1406,6 @@ private fun AiVariantPracticeDialog(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(bgColor)
                                 .clickable(enabled = !isSubmitted) {
-                                    soundPlayer?.playClick()
                                     selectedIdx = idx
                                 }
                                 .padding(12.dp),
@@ -1445,7 +1444,7 @@ private fun AiVariantPracticeDialog(
                     } else {
                         val passed = selectedIdx == q.correctOptionIndex
                         Text(
-                            text = if (passed) "✅ 变式题举一反三成功！解析：${q.explanation}" else "💡 再思考一下哦~ ${q.explanation}",
+                            text = if (passed) "✅ 变式题举一反三成功！解析：${q.hint3DetailedSolution}" else "💡 再思考一下哦~ ${q.hint3DetailedSolution}",
                             fontSize = 12.sp,
                             color = if (passed) CorrectGreen else WrongRed,
                             lineHeight = 18.sp

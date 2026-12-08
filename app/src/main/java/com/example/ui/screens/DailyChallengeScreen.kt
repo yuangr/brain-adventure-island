@@ -447,6 +447,7 @@ fun DailyChallengeScreen(
                                     color = if (hintLevel > 0) Color(0xFFE65100) else Color.Gray
                                 )
                             }
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(6.dp))
