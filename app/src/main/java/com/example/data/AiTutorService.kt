@@ -1,5 +1,8 @@
 package com.example.data
 
+import com.example.model.AiConfig
+import com.example.model.AiProtocol
+import com.example.model.AiProviderPreset
 import com.example.model.MistakeItem
 import com.example.model.Question
 import com.example.model.Subject
@@ -11,6 +14,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
@@ -18,10 +22,19 @@ class AiTutorService {
 
     private val client by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .build()
     }
+
+    @Volatile
+    private var activeConfig: AiConfig = AiConfig()
+
+    fun updateConfig(config: AiConfig) {
+        activeConfig = config
+    }
+
+    fun getConfig(): AiConfig = activeConfig
 
     private fun readGeminiApiKey(): String? {
         return try {
@@ -33,41 +46,236 @@ class AiTutorService {
         }
     }
 
+    fun normalizeBaseUrl(raw: String): String = raw.trim().trimEnd('/')
+
+    fun buildModelsUrl(protocol: AiProtocol, baseUrl: String, apiKey: String): String {
+        val base = normalizeBaseUrl(baseUrl)
+        return when (protocol) {
+            AiProtocol.OPENAI_COMPATIBLE -> if (base.endsWith("/models")) base else "$base/models"
+            AiProtocol.GEMINI -> {
+                val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
+                if (base.contains("/v1beta") || base.endsWith("/v1")) {
+                    "$base/models?key=$encodedKey"
+                } else {
+                    "$base/v1beta/models?key=$encodedKey"
+                }
+            }
+            AiProtocol.ANTHROPIC -> if (base.endsWith("/v1")) "$base/models" else "$base/v1/models"
+        }
+    }
+
+    fun parseOpenAiModelsJson(raw: String): List<String> {
+        return try {
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("data") ?: root.optJSONArray("models") ?: return emptyList()
+            val list = linkedSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").ifBlank { obj.optString("name") }.trim()
+                if (id.isNotBlank()) list.add(id)
+            }
+            list.sorted()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun parseGeminiModelsJson(raw: String): List<String> {
+        return try {
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("models") ?: return emptyList()
+            val list = linkedSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val methods = obj.optJSONArray("supportedGenerationMethods")
+                val supportsGenerate = if (methods != null && methods.length() > 0) {
+                    (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                } else {
+                    true
+                }
+                if (!supportsGenerate) continue
+                val name = obj.optString("name").removePrefix("models/").trim()
+                if (name.isNotBlank()) list.add(name)
+            }
+            list.sorted()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun parseAnthropicModelsJson(raw: String): List<String> {
+        return try {
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("data") ?: return emptyList()
+            val list = linkedSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                if (id.isNotBlank()) list.add(id)
+            }
+            list.sorted()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun fetchAvailableModels(
+        protocol: AiProtocol,
+        baseUrl: String,
+        apiKey: String
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        val normalizedBase = normalizeBaseUrl(baseUrl)
+        val trimmedKey = apiKey.trim()
+        if (normalizedBase.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("请先填写 Base URL"))
+        }
+        if (trimmedKey.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("请先填写 API Key"))
+        }
+        try {
+            val url = buildModelsUrl(protocol, normalizedBase, trimmedKey)
+            val reqBuilder = Request.Builder().url(url).get()
+            when (protocol) {
+                AiProtocol.OPENAI_COMPATIBLE -> {
+                    reqBuilder.addHeader("Authorization", "Bearer $trimmedKey")
+                }
+                AiProtocol.GEMINI -> {
+                    // API Key is attached as query parameter
+                }
+                AiProtocol.ANTHROPIC -> {
+                    reqBuilder.addHeader("x-api-key", trimmedKey)
+                    reqBuilder.addHeader("anthropic-version", "2023-06-01")
+                }
+            }
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val rawBody = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val reason = when (resp.code) {
+                        401, 403 -> "鉴权失败 (${resp.code})，请检查 API Key 权限或余额"
+                        404 -> "接口地址无效 (404)，请检查 Base URL 是否包含版本路径如 /v1"
+                        else -> "请求失败 (${resp.code}): ${rawBody.take(120)}"
+                    }
+                    return@withContext Result.failure(IllegalStateException(reason))
+                }
+                val models = when (protocol) {
+                    AiProtocol.OPENAI_COMPATIBLE -> parseOpenAiModelsJson(rawBody)
+                    AiProtocol.GEMINI -> parseGeminiModelsJson(rawBody)
+                    AiProtocol.ANTHROPIC -> parseAnthropicModelsJson(rawBody)
+                }
+                if (models.isEmpty()) {
+                    Result.failure(IllegalStateException("未读取到可用模型（部分厂商不支持列出模型，可手动输入模型名）"))
+                } else {
+                    Result.success(models)
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("网络或接口解析异常：${e.message ?: "请检查网络与地址"}"))
+        }
+    }
+
     /**
      * 生成与错题考点匹配的同类型变式题：
-     * 若配置了有效 GEMINI_API_KEY 则优先调用 Gemini 生成并解析，否则使用本地智能变式题引擎。
+     * 优先使用应用内配置的 AI 协议（OpenAI 兼容 / Gemini 原生 / Anthropic 原生），
+     * 次优使用编译期 GEMINI_API_KEY，否则平滑回退至本地智能变式题引擎。
      */
     suspend fun generateVariantQuestion(mistake: MistakeItem): Question = withContext(Dispatchers.IO) {
-        val apiKey = readGeminiApiKey()
-        if (apiKey != null) {
+        val cfg = activeConfig
+        if (cfg.isConfigured) {
             try {
-                val remote = callGeminiVariant(apiKey, mistake)
+                val remote = when (cfg.protocol) {
+                    AiProtocol.OPENAI_COMPATIBLE -> callOpenAiCompatibleVariant(cfg, mistake)
+                    AiProtocol.GEMINI -> callGeminiVariant(cfg.baseUrl, cfg.apiKey, cfg.model, mistake)
+                    AiProtocol.ANTHROPIC -> callAnthropicVariant(cfg, mistake)
+                }
+                if (remote != null) return@withContext remote
+            } catch (_: Exception) {}
+        }
+        val buildKey = readGeminiApiKey()
+        if (buildKey != null) {
+            try {
+                val remote = callGeminiVariant(
+                    baseUrl = AiProviderPreset.GEMINI.defaultBaseUrl,
+                    apiKey = buildKey,
+                    model = AiProviderPreset.GEMINI.defaultModel,
+                    mistake = mistake
+                )
                 if (remote != null) return@withContext remote
             } catch (_: Exception) {}
         }
         generateLocalVariant(mistake)
     }
 
-    private fun callGeminiVariant(apiKey: String, mistake: MistakeItem): Question? {
-        val prompt = """
-            你是小学教材辅导老师。请根据以下学生错题生成1道同考点但数字或场景不同的4选1单选题，严格输出纯JSON（不要markdown代码块）：
-            原题：${mistake.questionText}
-            学科：${mistake.subject.displayName}
-            JSON字段要求：
-            {"title":"短标题","questionText":"新题干","options":["A","B","C","D"],"correctOptionIndex":0,"hint1":"知识点提示","hint2":"排除某两个错误选项的提示","eliminatedOptionIndices":[1,2],"hint3":"详细解析"}
-        """.trimIndent()
+    private fun buildVariantPrompt(mistake: MistakeItem): String = """
+        你是小学教材辅导老师。请根据以下学生错题生成1道同考点但数字或场景不同的4选1单选题，严格输出纯JSON（不要markdown代码块）：
+        原题：${mistake.questionText}
+        学科：${mistake.subject.displayName}
+        JSON字段要求：
+        {"title":"短标题","questionText":"新题干","options":["A","B","C","D"],"correctOptionIndex":0,"hint1":"知识点提示","hint2":"排除某两个错误选项的提示","eliminatedOptionIndices":[1,2],"hint3":"详细解析"}
+    """.trimIndent()
+
+    private fun callOpenAiCompatibleVariant(config: AiConfig, mistake: MistakeItem): Question? {
+        val base = normalizeBaseUrl(config.baseUrl)
+        val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+        val modelName = config.model.trim().ifBlank { "gpt-4o-mini" }
+
+        val bodyJson = JSONObject().apply {
+            put("model", modelName)
+            put("temperature", 0.6)
+            put("messages", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "system")
+                    put("content", "你是专注中国小学1-6年级的智慧辅导老师，只输出有效JSON。")
+                })
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("content", buildVariantPrompt(mistake))
+                })
+            })
+        }
+
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer ${config.apiKey.trim()}")
+            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val raw = resp.body?.string() ?: return null
+            val root = JSONObject(raw)
+            val content = root.optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content") ?: return null
+            return parseVariantQuestionJson(content, mistake)
+        }
+    }
+
+    private fun callGeminiVariant(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        mistake: MistakeItem
+    ): Question? {
+        val base = normalizeBaseUrl(baseUrl).ifBlank { AiProviderPreset.GEMINI.defaultBaseUrl }
+        val cleanModel = model.trim().removePrefix("models/").ifBlank { "gemini-2.5-flash" }
+        val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
+        val url = if (base.contains("/v1beta") || base.endsWith("/v1")) {
+            "$base/models/$cleanModel:generateContent?key=$encodedKey"
+        } else {
+            "$base/v1beta/models/$cleanModel:generateContent?key=$encodedKey"
+        }
 
         val bodyJson = JSONObject().apply {
             put("contents", JSONArray().apply {
                 put(JSONObject().apply {
                     put("parts", JSONArray().apply {
-                        put(JSONObject().apply { put("text", prompt) })
+                        put(JSONObject().apply { put("text", buildVariantPrompt(mistake)) })
                     })
                 })
             })
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
         val req = Request.Builder()
             .url(url)
             .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
@@ -83,7 +291,58 @@ class AiTutorService {
                 ?.optJSONArray("parts")
                 ?.optJSONObject(0)
                 ?.optString("text") ?: return null
-            val clean = text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            return parseVariantQuestionJson(text, mistake)
+        }
+    }
+
+    private fun callAnthropicVariant(config: AiConfig, mistake: MistakeItem): Question? {
+        val base = normalizeBaseUrl(config.baseUrl)
+        val url = if (base.endsWith("/v1")) "$base/messages" else "$base/v1/messages"
+        val modelName = config.model.trim().ifBlank { AiProviderPreset.ANTHROPIC.defaultModel }
+
+        val bodyJson = JSONObject().apply {
+            put("model", modelName)
+            put("max_tokens", 1024)
+            put("messages", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("content", buildVariantPrompt(mistake))
+                })
+            })
+        }
+
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", config.apiKey.trim())
+            .addHeader("anthropic-version", "2023-06-01")
+            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val raw = resp.body?.string() ?: return null
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("content") ?: return null
+            val text = (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it) }
+                .firstOrNull { it.optString("type") == "text" }
+                ?.optString("text") ?: return null
+            return parseVariantQuestionJson(text, mistake)
+        }
+    }
+
+    fun parseVariantQuestionJson(rawText: String, mistake: MistakeItem): Question? {
+        return try {
+            val withoutThink = rawText.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+            val stripped = withoutThink
+                .removePrefix("```json")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            val firstBrace = stripped.indexOf('{')
+            val lastBrace = stripped.lastIndexOf('}')
+            if (firstBrace < 0 || lastBrace <= firstBrace) return null
+            val clean = stripped.substring(firstBrace, lastBrace + 1)
             val qJson = JSONObject(clean)
             val optsArr = qJson.optJSONArray("options") ?: return null
             if (optsArr.length() != 4) return null
@@ -100,14 +359,16 @@ class AiTutorService {
             if (elim.isEmpty()) {
                 elim.addAll((0..3).filter { it != correctIdx }.take(2))
             }
-            return Question(
+            val qText = qJson.optString("questionText").trim()
+            if (qText.isBlank()) return null
+            Question(
                 id = "AI_VAR_${mistake.questionId}_${System.currentTimeMillis()}",
                 grade = 1,
                 subject = mistake.subject,
                 levelNumber = 1,
                 title = qJson.optString("title", "AI 智能变式题"),
                 textbookSource = "AI 智能变式巩固 · ${mistake.subject.displayName}",
-                questionText = qJson.optString("questionText"),
+                questionText = qText,
                 options = opts,
                 correctOptionIndex = correctIdx,
                 hint1Knowledge = qJson.optString("hint1", mistake.explanation),
@@ -115,6 +376,8 @@ class AiTutorService {
                 eliminatedOptionIndices = elim,
                 hint3DetailedSolution = qJson.optString("hint3", mistake.explanation)
             )
+        } catch (_: Exception) {
+            null
         }
     }
 

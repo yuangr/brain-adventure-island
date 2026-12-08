@@ -64,7 +64,9 @@ fun SettingsDialog(
     soundPlayer: SoundPlayer,
     onSaveSettings: (AudioSettings) -> Unit,
     onDismiss: () -> Unit,
-    onOpenParentCenter: (() -> Unit)? = null
+    onOpenParentCenter: (() -> Unit)? = null,
+    aiConfigSummary: String? = null,
+    onOpenAiConfig: (() -> Unit)? = null
 ) {
     var sfxEnabled by remember { mutableStateOf(currentSettings.sfxEnabled) }
     var sfxVolume by remember { mutableFloatStateOf(currentSettings.sfxVolume) }
@@ -488,6 +490,29 @@ fun SettingsDialog(
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
+
+                if (onOpenAiConfig != null) {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenAiConfig()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 2.dp)) {
+                            Text("🤖 AI 大模型与 API Key 设置", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            if (!aiConfigSummary.isNullOrBlank()) {
+                                Text(
+                                    text = aiConfigSummary,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
 
                 if (onOpenParentCenter != null) {
                     OutlinedButton(

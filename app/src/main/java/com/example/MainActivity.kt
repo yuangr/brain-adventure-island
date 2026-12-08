@@ -46,8 +46,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.QuestionRepository
 import com.example.data.db.toDomainModel
+import com.example.model.AiProviderPreset
 import com.example.model.StageInfo
 import com.example.ui.components.AchievementUnlockDialog
+import com.example.ui.components.AiConfigDialog
 import com.example.ui.components.DailyCheckInDialog
 import com.example.ui.components.EyeCareReminderDialog
 import com.example.ui.components.ParentCenterDialog
@@ -97,6 +99,7 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
     val profiles by mainViewModel.profiles.collectAsState()
     val activeProfile by mainViewModel.activeProfile.collectAsState()
     val parentSettings by mainViewModel.parentSettings.collectAsState()
+    val aiConfig by mainViewModel.aiConfig.collectAsState()
     val soundPlayer = remember { SoundPlayer(context) }
     val ttsHelper = remember { TtsHelper(context) }
     val questionDbRepository = mainViewModel.questionDbRepository
@@ -169,6 +172,7 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
     var showCheckInDialog by remember(progressManager) { mutableStateOf(!progressManager.hasCheckedInToday()) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showParentCenterDialog by remember { mutableStateOf(false) }
+    var showAiConfigDialog by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     var activeQuizStage by remember { mutableStateOf<StageInfo?>(null) }
     var isDailyChallengeActive by remember { mutableStateOf(false) }
@@ -193,6 +197,15 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
         )
     }
 
+    if (showAiConfigDialog) {
+        AiConfigDialog(
+            currentConfig = aiConfig,
+            aiTutorService = mainViewModel.aiTutorService,
+            onSaveConfig = { updated -> mainViewModel.updateAiConfig(updated) },
+            onDismiss = { showAiConfigDialog = false }
+        )
+    }
+
     if (showParentCenterDialog) {
         ParentCenterDialog(
             profiles = profiles,
@@ -202,12 +215,21 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
             onSwitchProfile = { profileId -> mainViewModel.switchProfile(profileId) },
             onCreateProfile = { name, emoji, gradeNum -> mainViewModel.createProfile(name, emoji, gradeNum) },
             onUpdateParentSettings = { updated -> mainViewModel.updateParentSettings(updated) },
-            onDismiss = { showParentCenterDialog = false }
+            onDismiss = { showParentCenterDialog = false },
+            onOpenAiConfig = { showAiConfigDialog = true },
+            onExportBackup = { mainViewModel.exportAllBackupJson() },
+            onImportBackup = { raw -> mainViewModel.importAllBackupJson(raw) }
         )
     }
 
     // Audio & Game Settings Dialog
     if (showSettingsDialog) {
+        val aiSummary = if (aiConfig.isConfigured) {
+            val presetName = AiProviderPreset.fromId(aiConfig.presetId).displayName
+            "已配置：$presetName · ${aiConfig.model.ifBlank { "默认模型" }}"
+        } else {
+            "未配置 API Key · 当前使用本地离线变式题库"
+        }
         com.example.ui.components.SettingsDialog(
             currentSettings = audioSettings,
             soundPlayer = soundPlayer,
@@ -218,7 +240,9 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
             onOpenParentCenter = {
                 showSettingsDialog = false
                 showParentCenterDialog = true
-            }
+            },
+            aiConfigSummary = aiSummary,
+            onOpenAiConfig = { showAiConfigDialog = true }
         )
     }
 

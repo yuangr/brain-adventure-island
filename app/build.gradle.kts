@@ -16,8 +16,9 @@ android {
     applicationId = "com.aistudio.questisland.kxmp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val ciVersionCode = (project.findProperty("ciVersionCode") as? String)?.toIntOrNull() ?: 2
+    versionCode = ciVersionCode
+    versionName = "1.1.$ciVersionCode"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

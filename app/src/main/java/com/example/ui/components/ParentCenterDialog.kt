@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -62,7 +65,10 @@ fun ParentCenterDialog(
     onSwitchProfile: (String) -> Unit,
     onCreateProfile: (name: String, avatarEmoji: String, gradeNumber: Int) -> Unit,
     onUpdateParentSettings: (ParentSettings) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenAiConfig: (() -> Unit)? = null,
+    onExportBackup: (() -> String)? = null,
+    onImportBackup: ((String) -> Result<Int>)? = null
 ) {
     val context = LocalContext.current
     var isVerified by remember { mutableStateOf(false) }
@@ -73,6 +79,10 @@ fun ParentCenterDialog(
     var newName by remember { mutableStateOf("") }
     var newEmoji by remember { mutableStateOf("🦊") }
     var newGrade by remember { mutableIntStateOf(1) }
+
+    var showImportBox by remember { mutableStateOf(false) }
+    var importJsonText by remember { mutableStateOf("") }
+    var backupFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -329,6 +339,107 @@ fun ParentCenterDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("📤 分享学情周报", fontWeight = FontWeight.Bold)
+                    }
+
+                    if (onOpenAiConfig != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenAiConfig()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("🤖 配置 AI 接口 / API Key / 模型列表", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (onExportBackup != null || onImportBackup != null) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(text = "💾 学习档案本地备份与迁移", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "学习档案保存在手机本地，换机或卸载重装前可导出 JSON 备份。",
+                            fontSize = 11.sp,
+                            color = Color.Gray
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            if (onExportBackup != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val json = onExportBackup()
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("brain_adventure_backup", json))
+                                        backupFeedback = "已复制全部档案备份 JSON 到剪贴板（共 ${json.length} 字符），也可通过系统分享保存" to true
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "智趣闯关岛学习档案备份.json")
+                                            putExtra(Intent.EXTRA_TEXT, json)
+                                        }
+                                        context.startActivity(Intent.createChooser(sendIntent, "导出学习档案备份"))
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("📤 导出备份", fontSize = 12.sp)
+                                }
+                            }
+                            if (onImportBackup != null) {
+                                OutlinedButton(
+                                    onClick = { showImportBox = !showImportBox },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (showImportBox) "收起导入" else "📥 导入恢复", fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        if (showImportBox && onImportBackup != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = importJsonText,
+                                onValueChange = { importJsonText = it },
+                                label = { Text("粘贴之前导出的备份 JSON 内容", fontSize = 11.sp) },
+                                singleLine = false,
+                                maxLines = 4,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Button(
+                                onClick = {
+                                    val res = onImportBackup(importJsonText)
+                                    res.fold(
+                                        onSuccess = { count ->
+                                            backupFeedback = "🎉 成功恢复 $count 个学习档案与进度！" to true
+                                            importJsonText = ""
+                                            showImportBox = false
+                                        },
+                                        onFailure = { err ->
+                                            backupFeedback = (err.message ?: "导入失败") to false
+                                        }
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimarySun),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("确认恢复档案进度", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        if (backupFeedback != null) {
+                            val (msg, isOk) = backupFeedback!!
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = msg,
+                                fontSize = 11.sp,
+                                color = if (isOk) CorrectGreen else WrongRed,
+                                lineHeight = 16.sp
+                            )
+                        }
                     }
                 }
             }

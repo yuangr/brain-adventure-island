@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AiTutorService
@@ -7,6 +8,9 @@ import com.example.data.ProgressManager
 import com.example.data.QuestionRepository
 import com.example.data.db.toDomainModel
 import com.example.data.db.toEntity
+import com.example.model.AiConfig
+import com.example.model.AiProtocol
+import com.example.model.AiProviderPreset
 import com.example.model.AudioSettings
 import com.example.model.BgmTrack
 import com.example.model.Grade
@@ -18,6 +22,7 @@ import com.example.ui.screens.MatchingDataBank
 import com.example.ui.screens.MatchingMode
 import com.example.ui.screens.MathBlitzGenerator
 import com.example.util.SoundPlayer
+import com.example.viewmodel.MainViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -778,6 +783,106 @@ class ExampleRobolectricTest {
         val report = childA.generateWeeklyReportText()
         assertTrue(report.isNotBlank())
         assertTrue(report.contains("智趣闯关岛"))
+    }
+
+    @Test
+    fun `test AiProviderPreset defaults and AiTutorService buildModelsUrl across protocols`() {
+        assertTrue(AiProviderPreset.entries.size >= 10)
+        assertEquals(AiProtocol.OPENAI_COMPATIBLE, AiProviderPreset.DEEPSEEK.protocol)
+        assertEquals(AiProtocol.GEMINI, AiProviderPreset.GEMINI.protocol)
+        assertEquals(AiProtocol.ANTHROPIC, AiProviderPreset.ANTHROPIC.protocol)
+
+        val service = AiTutorService()
+        assertEquals(
+            "https://api.deepseek.com/v1/models",
+            service.buildModelsUrl(AiProtocol.OPENAI_COMPATIBLE, "https://api.deepseek.com/v1/", "sk-test")
+        )
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/models?key=gkey",
+            service.buildModelsUrl(AiProtocol.GEMINI, "https://generativelanguage.googleapis.com/", "gkey")
+        )
+        assertEquals(
+            "https://api.anthropic.com/v1/models",
+            service.buildModelsUrl(AiProtocol.ANTHROPIC, "https://api.anthropic.com", "ckey")
+        )
+    }
+
+    @Test
+    fun `test AiTutorService model list and variant JSON parsers including think block stripping`() {
+        val service = AiTutorService()
+
+        val openAiJson = """{"object":"list","data":[{"id":"gpt-4o-mini"},{"id":"deepseek-chat"},{"id":"gpt-4o"}]}"""
+        assertEquals(listOf("deepseek-chat", "gpt-4o", "gpt-4o-mini"), service.parseOpenAiModelsJson(openAiJson))
+
+        val geminiJson = """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},{"name":"models/embedding-001","supportedGenerationMethods":["embedContent"]}]}"""
+        assertEquals(listOf("gemini-2.5-flash"), service.parseGeminiModelsJson(geminiJson))
+
+        val anthropicJson = """{"data":[{"id":"claude-3-5-haiku-latest"},{"id":"claude-3-7-sonnet-latest"}]}"""
+        assertEquals(listOf("claude-3-5-haiku-latest", "claude-3-7-sonnet-latest"), service.parseAnthropicModelsJson(anthropicJson))
+
+        val rawModelOutput = """
+            <think>让我思考一下这道小学题的变式设计...</think>
+            ```json
+            {"title":"AI 乘法巩固","questionText":"计算 6 × 7 = ?","options":["36","42","48","49"],"correctOptionIndex":1,"hint1":"背诵六七口诀","hint2":"排除36和49","eliminatedOptionIndices":[0,3],"hint3":"六七四十二"}
+            ```
+        """.trimIndent()
+        val dummyMistake = MistakeItem(
+            questionId = "M1",
+            questionText = "6 × 8 = ?",
+            textbookSource = "人教版数学",
+            studentWrongAnswer = "42",
+            correctAnswer = "48",
+            explanation = "六八四十八",
+            timestamp = 1L,
+            subject = Subject.MATH
+        )
+        val parsed = service.parseVariantQuestionJson(rawModelOutput, dummyMistake)
+        assertNotNull(parsed)
+        assertEquals("计算 6 × 7 = ?", parsed?.questionText)
+        assertEquals(1, parsed?.correctOptionIndex)
+        assertEquals(listOf(0, 3), parsed?.eliminatedOptionIndices)
+    }
+
+    @Test
+    fun `test MainViewModel aiConfig persistence and backup export import round-trip`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = MainViewModel(app)
+
+        vm.updateAiConfig(
+            AiConfig(
+                presetId = AiProviderPreset.QWEN.id,
+                protocol = AiProtocol.OPENAI_COMPATIBLE,
+                baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                apiKey = "sk-secret-do-not-leak",
+                model = "qwen-plus",
+                cachedModels = listOf("qwen-plus", "qwen-turbo")
+            )
+        )
+        assertEquals("qwen-plus", vm.aiConfig.value.model)
+        assertEquals("sk-secret-do-not-leak", vm.aiTutorService.getConfig().apiKey)
+
+        val newChild = vm.createProfile("小测试宝宝", "🐼", 3)
+        vm.progressManager.value.addCoins(777)
+
+        val backupJson = vm.exportAllBackupJson()
+        assertFalse(backupJson.contains("sk-secret-do-not-leak"))
+        assertTrue(backupJson.contains("小测试宝宝"))
+
+        // Wipe active child prefs to simulate fresh install before restore
+        val childPrefsName = "quest_learning_prefs_${newChild.id}"
+        app.getSharedPreferences(childPrefsName, Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences("quest_profiles_meta", Context.MODE_PRIVATE).edit()
+            .remove("profiles_json")
+            .remove("active_profile_id")
+            .commit()
+
+        val vmRestored = MainViewModel(app)
+        val importRes = vmRestored.importAllBackupJson(backupJson)
+        assertTrue(importRes.isSuccess)
+        assertTrue((importRes.getOrNull() ?: 0) >= 2)
+        assertEquals("小测试宝宝", vmRestored.activeProfile.value.name)
+        assertEquals(Grade.GRADE_3, vmRestored.progressManager.value.currentGrade.value)
+        assertTrue(vmRestored.progressManager.value.coins.value >= 777)
     }
 }
 
