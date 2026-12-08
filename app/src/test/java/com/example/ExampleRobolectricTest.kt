@@ -713,16 +713,16 @@ class ExampleRobolectricTest {
         for (grade in 1..6) {
             repeat(5) {
                 val prob = MathBlitzGenerator.nextProblem(grade)
-                assertTrue(prob.prompt.isNotBlank())
-                assertTrue(prob.answerText.isNotBlank())
-                assertNotNull(prob.answerText.toIntOrNull())
+                assertTrue(prob.expression.isNotBlank())
+                assertTrue(prob.answer.isNotBlank())
+                assertNotNull(prob.answer.toDoubleOrNull())
             }
             val poetryPairs = MatchingDataBank.getPairs(grade, MatchingMode.POETRY)
             val vocabPairs = MatchingDataBank.getPairs(grade, MatchingMode.VOCAB)
             assertEquals(4, poetryPairs.size)
             assertEquals(4, vocabPairs.size)
-            assertTrue(poetryPairs.all { it.leftText.isNotBlank() && it.rightText.isNotBlank() })
-            assertTrue(vocabPairs.all { it.leftText.isNotBlank() && it.rightText.isNotBlank() })
+            assertTrue(poetryPairs.all { it.left.isNotBlank() && it.right.isNotBlank() })
+            assertTrue(vocabPairs.all { it.left.isNotBlank() && it.right.isNotBlank() })
         }
     }
 
