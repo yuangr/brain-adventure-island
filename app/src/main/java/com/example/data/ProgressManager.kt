@@ -2,39 +2,57 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.data.db.MistakeDao
+import com.example.data.db.toEntity
 import com.example.model.AchievementBadge
+import com.example.model.AudioSettings
+import com.example.model.BadgeTier
+import com.example.model.BgmTrack
+import com.example.model.CheckInClaimResult
+import com.example.model.CheckInRewards
+import com.example.model.CheckInState
+import com.example.model.ChildProfile
+import com.example.model.CurrencyType
+import com.example.model.DailyChallengeRewardResult
+import com.example.model.DailyChallengeTask
 import com.example.model.Grade
 import com.example.model.Mascot
 import com.example.model.MascotSpecies
 import com.example.model.MistakeItem
-import com.example.model.Subject
-import com.example.model.PetShopItem
-import com.example.model.SubjectStats
 import com.example.model.OverallLearningStats
-import com.example.model.AudioSettings
-import com.example.model.CheckInState
-import com.example.model.CheckInClaimResult
-import com.example.model.CheckInRewards
-import com.example.model.RewardType
-import com.example.model.AchievementCategory
-import com.example.model.BadgeTier
-import com.example.model.DailyChallengeTask
-import com.example.model.DailyChallengeRewardResult
+import com.example.model.ParentSettings
+import com.example.model.PetShopItem
+import com.example.model.PowerUpType
 import com.example.model.RareDressUpRewards
+import com.example.model.RewardType
+import com.example.model.Subject
+import com.example.model.SubjectStats
+import com.example.model.AchievementCategory
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.random.Random
 
-class ProgressManager(context: Context) {
+class ProgressManager(
+    context: Context,
+    prefsName: String = "quest_learning_prefs",
+    private val mistakeDao: MistakeDao? = null
+) {
 
-    private val prefs: SharedPreferences = context.getSharedPreferences("quest_learning_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs: SharedPreferences = appContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val defaultOwnedShopItems = setOf("item_hat_1", "item_prop_1")
 
     private val _progressVersion = MutableStateFlow(0)
@@ -91,6 +109,12 @@ class ProgressManager(context: Context) {
 
     private val _dailyChallengeTask = MutableStateFlow(loadDailyChallengeTask())
     val dailyChallengeTask: StateFlow<DailyChallengeTask> = _dailyChallengeTask.asStateFlow()
+
+    private val _powerUpCounts = MutableStateFlow(loadPowerUpCounts())
+    val powerUpCounts: StateFlow<Map<PowerUpType, Int>> = _powerUpCounts.asStateFlow()
+
+    private val _mathBlitzBestScore = MutableStateFlow(prefs.getInt("math_blitz_best_score", 0))
+    val mathBlitzBestScore: StateFlow<Int> = _mathBlitzBestScore.asStateFlow()
 
     fun dismissNewlyUnlockedBadge() {
         if (pendingBadgeQueue.isNotEmpty()) {
@@ -257,13 +281,70 @@ class ProgressManager(context: Context) {
         _diamonds.value = newAmount
     }
 
+    fun spendDiamonds(amount: Int): Boolean {
+        if (amount <= 0) return true
+        if (_diamonds.value >= amount) {
+            addDiamonds(-amount)
+            return true
+        }
+        return false
+    }
+
+    private fun loadPowerUpCounts(): Map<PowerUpType, Int> {
+        return PowerUpType.entries.associateWith { type ->
+            prefs.getInt("powerup_${type.id}", 1) // 初始赠送每种道具1个便于体验
+        }
+    }
+
+    fun buyPowerUp(type: PowerUpType): Boolean {
+        if (!spendDiamonds(type.diamondPrice)) return false
+        val current = _powerUpCounts.value[type] ?: 0
+        val updated = current + 1
+        prefs.edit().putInt("powerup_${type.id}", updated).apply()
+        _powerUpCounts.value = _powerUpCounts.value + (type to updated)
+        return true
+    }
+
+    fun consumePowerUp(type: PowerUpType): Boolean {
+        val current = _powerUpCounts.value[type] ?: 0
+        if (current <= 0) return false
+        val updated = current - 1
+        prefs.edit().putInt("powerup_${type.id}", updated).apply()
+        _powerUpCounts.value = _powerUpCounts.value + (type to updated)
+        return true
+    }
+
+    fun openDiamondBlindBox(): String? {
+        val cost = 8
+        if (!spendDiamonds(cost)) return null
+        val ownedSet = (prefs.getStringSet("owned_shop_items", defaultOwnedShopItems) ?: defaultOwnedShopItems).toMutableSet()
+        val unownedSpecial = _shopItems.value.filter { !it.isOwned && (it.currencyType == CurrencyType.DIAMONDS || it.isRare) }
+        return if (unownedSpecial.isNotEmpty() && Random.nextFloat() < 0.7f) {
+            val won = unownedSpecial.random()
+            ownedSet.add(won.id)
+            prefs.edit().putStringSet("owned_shop_items", ownedSet).apply()
+            _shopItems.value = loadShopItems()
+            equipItem(won.copy(isOwned = true))
+            "🎉 欧气爆棚！开出限定装扮【${won.iconEmoji} ${won.name}】并已穿戴！"
+        } else {
+            val bonusPowerUp = PowerUpType.entries.random()
+            val prevCount = _powerUpCounts.value[bonusPowerUp] ?: 0
+            prefs.edit().putInt("powerup_${bonusPowerUp.id}", prevCount + 2).apply()
+            _powerUpCounts.value = _powerUpCounts.value + (bonusPowerUp to (prevCount + 2))
+            addCoins(80)
+            "🎁 惊喜礼盒开启！获得 ${bonusPowerUp.iconEmoji} ${bonusPowerUp.displayName} ×2 与 🪙80 金币！"
+        }
+    }
+
     private fun loadAudioSettings(): AudioSettings {
         return AudioSettings(
             sfxEnabled = prefs.getBoolean("audio_sfx_enabled", true),
             sfxVolume = prefs.getFloat("audio_sfx_volume", 0.8f),
             bgmEnabled = prefs.getBoolean("audio_bgm_enabled", true),
             bgmVolume = prefs.getFloat("audio_bgm_volume", 0.5f),
-            vibrationEnabled = prefs.getBoolean("audio_vibration_enabled", true)
+            vibrationEnabled = prefs.getBoolean("audio_vibration_enabled", true),
+            bgmTrackId = prefs.getString("audio_bgm_track_id", BgmTrack.SUNNY_ISLAND.id) ?: BgmTrack.SUNNY_ISLAND.id,
+            ttsEnabled = prefs.getBoolean("audio_tts_enabled", true)
         )
     }
 
@@ -274,6 +355,8 @@ class ProgressManager(context: Context) {
             .putBoolean("audio_bgm_enabled", settings.bgmEnabled)
             .putFloat("audio_bgm_volume", settings.bgmVolume)
             .putBoolean("audio_vibration_enabled", settings.vibrationEnabled)
+            .putString("audio_bgm_track_id", BgmTrack.fromId(settings.bgmTrackId).id)
+            .putBoolean("audio_tts_enabled", settings.ttsEnabled)
             .apply()
         _audioSettings.value = settings
     }
@@ -408,6 +491,22 @@ class ProgressManager(context: Context) {
         saveMascot(updated)
     }
 
+    fun feedMascot(): Boolean {
+        if (!spendCoins(15)) return false
+        val current = _mascot.value
+        val newMood = (current.moodScore + 15).coerceAtMost(100)
+        saveMascot(current.copy(moodScore = newMood))
+        addMascotExp(20)
+        return true
+    }
+
+    fun petMascot(): Int {
+        val current = _mascot.value
+        val newMood = (current.moodScore + 5).coerceAtMost(100)
+        saveMascot(current.copy(moodScore = newMood))
+        return newMood
+    }
+
     fun switchMascot(species: MascotSpecies) {
         val updated = _mascot.value.copy(species = species)
         saveMascot(updated)
@@ -433,6 +532,7 @@ class ProgressManager(context: Context) {
             .putString("mascot_hat", m.equippedHat ?: "")
             .putString("mascot_prop", m.equippedProp ?: "")
             .putString("mascot_aura", m.equippedAura ?: "")
+            .putInt("mascot_mood", m.moodScore)
             .apply()
         _mascot.value = m
     }
@@ -447,26 +547,76 @@ class ProgressManager(context: Context) {
             maxExp = prefs.getInt("mascot_max_exp", 100),
             equippedHat = prefs.getString("mascot_hat", "状元帽")?.ifEmpty { null },
             equippedProp = prefs.getString("mascot_prop", "羽毛笔")?.ifEmpty { null },
-            equippedAura = prefs.getString("mascot_aura", null)?.ifEmpty { null }
+            equippedAura = prefs.getString("mascot_aura", null)?.ifEmpty { null },
+            moodScore = prefs.getInt("mascot_mood", 85).coerceIn(0, 100)
         )
     }
 
     fun recordMistake(item: MistakeItem) {
+        val now = System.currentTimeMillis()
         val current = _mistakes.value.toMutableList()
-        // If already exists, don't duplicate
-        if (current.none { it.questionId == item.questionId }) {
-            current.add(0, item)
-            saveMistakes(current)
-            bumpProgressVersion()
+        val existingIdx = current.indexOfFirst { it.questionId == item.questionId }
+        val savedItem = if (existingIdx >= 0) {
+            val prev = current.removeAt(existingIdx)
+            item.copy(
+                timestamp = now,
+                isResolved = false,
+                wrongCount = prev.wrongCount + 1,
+                reviewStage = 0,
+                nextReviewAt = now
+            )
+        } else {
+            item.copy(
+                timestamp = if (item.timestamp > 0) item.timestamp else now,
+                reviewStage = 0,
+                nextReviewAt = now
+            )
         }
+        current.add(0, savedItem)
+        saveMistakes(current)
+        mistakeDao?.let { dao ->
+            ioScope.launch {
+                try { dao.upsertMistake(savedItem.toEntity()) } catch (_: Exception) {}
+            }
+        }
+        bumpProgressVersion()
     }
 
     fun resolveMistake(questionId: String) {
+        val now = System.currentTimeMillis()
+        val dayMs = 24L * 60L * 60L * 1000L
+        var updatedItem: MistakeItem? = null
         val current = _mistakes.value.map {
-            if (it.questionId == questionId) it.copy(isResolved = true) else it
+            if (it.questionId == questionId) {
+                val nextStage = (it.reviewStage + 1).coerceAtMost(4)
+                val intervalDays = when (nextStage) {
+                    1 -> 1L
+                    2 -> 3L
+                    3 -> 7L
+                    else -> 30L
+                }
+                val nextItem = it.copy(
+                    isResolved = true,
+                    reviewStage = nextStage,
+                    nextReviewAt = now + intervalDays * dayMs
+                )
+                updatedItem = nextItem
+                nextItem
+            } else it
         }
         saveMistakes(current)
+        updatedItem?.let { item ->
+            mistakeDao?.let { dao ->
+                ioScope.launch {
+                    try { dao.upsertMistake(item.toEntity()) } catch (_: Exception) {}
+                }
+            }
+        }
         bumpProgressVersion()
+    }
+
+    fun getDueMistakesCount(nowMs: Long = System.currentTimeMillis()): Int {
+        return _mistakes.value.count { !it.isResolved || (it.reviewStage in 1..3 && it.nextReviewAt <= nowMs) }
     }
 
     private fun saveMistakes(list: List<MistakeItem>) {
@@ -490,6 +640,9 @@ class ProgressManager(context: Context) {
                 val correctIdxArr = JSONArray()
                 it.correctOptionIndices.forEach { idx -> correctIdxArr.put(idx) }
                 put("correctOptionIndices", correctIdxArr)
+                put("wrongCount", it.wrongCount)
+                put("reviewStage", it.reviewStage)
+                put("nextReviewAt", it.nextReviewAt)
             }
             array.put(obj)
         }
@@ -522,6 +675,7 @@ class ProgressManager(context: Context) {
                         correctIdxList.add(correctIdxArr.getInt(j))
                     }
                 }
+                val ts = obj.optLong("timestamp")
                 list.add(
                     MistakeItem(
                         questionId = obj.optString("questionId"),
@@ -530,13 +684,16 @@ class ProgressManager(context: Context) {
                         studentWrongAnswer = obj.optString("studentWrongAnswer"),
                         correctAnswer = obj.optString("correctAnswer"),
                         explanation = obj.optString("explanation"),
-                        timestamp = obj.optLong("timestamp"),
+                        timestamp = ts,
                         isResolved = obj.optBoolean("isResolved", false),
                         subject = subj,
                         options = optList,
                         correctOptionIndex = correctOptIdx,
                         isMultipleChoice = isMulti,
-                        correctOptionIndices = if (correctIdxList.isNotEmpty()) correctIdxList else listOf(correctOptIdx)
+                        correctOptionIndices = if (correctIdxList.isNotEmpty()) correctIdxList else listOf(correctOptIdx),
+                        wrongCount = obj.optInt("wrongCount", 1),
+                        reviewStage = obj.optInt("reviewStage", 0),
+                        nextReviewAt = obj.optLong("nextReviewAt", ts)
                     )
                 )
             }
@@ -548,7 +705,12 @@ class ProgressManager(context: Context) {
 
     fun buyShopItem(item: PetShopItem): Boolean {
         if (item.isOwned) return true
-        if (spendCoins(item.price)) {
+        val paid = if (item.currencyType == CurrencyType.DIAMONDS) {
+            spendDiamonds(item.price)
+        } else {
+            spendCoins(item.price)
+        }
+        if (paid) {
             val ownedSet = (prefs.getStringSet("owned_shop_items", defaultOwnedShopItems) ?: defaultOwnedShopItems).toMutableSet()
             ownedSet.add(item.id)
             prefs.edit().putStringSet("owned_shop_items", ownedSet).apply()
@@ -577,10 +739,49 @@ class ProgressManager(context: Context) {
             PetShopItem("item_prop_checkin", "探险小指南针", "道具", "🧭", 0, "【签到限定】连续签到6天专属荣誉道具", isOwned = ownedSet.contains("item_prop_checkin")),
             PetShopItem("item_hat_checkin", "七日之星闪耀状元冠", "帽子", "👑", 0, "【签到限定】连续签到7天终极荣誉冠", isOwned = ownedSet.contains("item_hat_checkin"))
         )
+        val diamondItems = listOf(
+            PetShopItem("item_dia_cape", "星辰魔法披风", "披风", "🌌", 12, "【钻石臻选】闪烁银河星光的典藏披风", isOwned = ownedSet.contains("item_dia_cape"), isRare = true, currencyType = CurrencyType.DIAMONDS),
+            PetShopItem("item_dia_crown", "王者金羽冠", "帽子", "👑", 15, "【钻石臻选】学霸荣耀象征的金色羽冠", isOwned = ownedSet.contains("item_dia_crown"), isRare = true, currencyType = CurrencyType.DIAMONDS),
+            PetShopItem("item_dia_orb", "智慧水晶球", "道具", "🔮", 10, "【钻石臻选】能洞察解题思路的魔法水晶球", isOwned = ownedSet.contains("item_dia_orb"), isRare = true, currencyType = CurrencyType.DIAMONDS)
+        )
         val rareItems = RareDressUpRewards.allRareItems.map {
             it.copy(isOwned = ownedSet.contains(it.id))
         }
-        return baseItems + rareItems
+        return baseItems + diamondItems + rareItems
+    }
+
+    fun recordMathBlitzResult(score: Int, correctCount: Int) {
+        if (score > _mathBlitzBestScore.value) {
+            prefs.edit().putInt("math_blitz_best_score", score).apply()
+            _mathBlitzBestScore.value = score
+        }
+        val coinsEarned = (correctCount * 8).coerceIn(10, 120)
+        val expEarned = (correctCount * 5).coerceIn(10, 80)
+        addCoins(coinsEarned)
+        addMascotExp(expEarned)
+        bumpProgressVersion()
+    }
+
+    fun recordMatchingGameResult(correctPairs: Int) {
+        val coinsEarned = (correctPairs * 10).coerceIn(15, 100)
+        val expEarned = (correctPairs * 6).coerceIn(10, 60)
+        addCoins(coinsEarned)
+        addMascotExp(expEarned)
+        bumpProgressVersion()
+    }
+
+    fun generateWeeklyReportText(): String {
+        val stats = getLearningStats(_currentGrade.value)
+        val weakest = stats.subjectStats.minByOrNull { it.clearedStages }?.subject?.displayName ?: "均衡"
+        return buildString {
+            appendLine("📊 【智趣闯关岛】学情周报（${stats.grade.displayName}）")
+            appendLine("• 称号评级：${stats.scholarTitle}")
+            appendLine("• 关卡进度：已通关 ${stats.clearedStagesCount}/${stats.totalStagesCount} 关（通过率 ${stats.overallPassRatePercentage.toInt()}%）")
+            appendLine("• 累计获星：⭐ ${stats.totalStarsEarned}/${stats.maxPossibleStars}")
+            appendLine("• 错题巩固：已掌握 ${stats.mistakesResolved}/${stats.totalMistakesRecorded} 题（巩固率 ${stats.mistakeMasteryRatePercentage.toInt()}%）")
+            appendLine("• 口算闪电战最高分：${_mathBlitzBestScore.value} 分 | 最高连对：${_maxStreak.value} 题")
+            appendLine("• 建议重点强化学科：$weakest")
+        }
     }
 
     fun loadDailyChallengeTask(): DailyChallengeTask {

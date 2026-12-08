@@ -1,14 +1,21 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,14 +42,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,11 +63,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.data.AiTutorService
 import com.example.data.QuestionRepository
 import com.example.model.MistakeItem
 import com.example.model.Question
@@ -71,26 +85,45 @@ import com.example.ui.theme.SecondarySky
 import com.example.ui.theme.WrongLight
 import com.example.ui.theme.WrongRed
 import com.example.util.SoundPlayer
+import com.example.util.TtsHelper
 
 @Composable
 fun MistakesScreen(
     mistakes: List<MistakeItem>,
     soundPlayer: SoundPlayer? = null,
+    aiTutorService: AiTutorService? = null,
+    ttsHelper: TtsHelper? = null,
     onResolveMistake: (String) -> Unit,
-    onPracticeSuccessReward: () -> Unit = {}
+    onPracticeSuccessReward: () -> Unit = {},
+    onRecordNewMistake: ((MistakeItem) -> Unit)? = null
 ) {
+    val resolvedAiTutor = remember(aiTutorService) { aiTutorService ?: AiTutorService() }
+
     var selectedSubjectFilter by remember { mutableStateOf<Subject?>(null) }
     var showOnlyUnresolved by remember { mutableStateOf(false) }
+    var showOnlyDue by remember { mutableStateOf(false) }
 
     // Practice session state
     var practiceList by remember { mutableStateOf<List<MistakeItem>?>(null) }
     var singlePracticingItem by remember { mutableStateOf<MistakeItem?>(null) }
+    var aiVariantTargetItem by remember { mutableStateOf<MistakeItem?>(null) }
+    var showQuickAddDialog by remember { mutableStateOf(false) }
+
+    val nowMs = System.currentTimeMillis()
+    val dueCount = remember(mistakes, nowMs) {
+        mistakes.count { !it.isResolved || (it.reviewStage in 1..3 && it.nextReviewAt <= nowMs) }
+    }
 
     // Filtered list
-    val filteredMistakes = remember(mistakes, selectedSubjectFilter, showOnlyUnresolved) {
+    val filteredMistakes = remember(mistakes, selectedSubjectFilter, showOnlyUnresolved, showOnlyDue, nowMs) {
         mistakes.filter { item ->
             val matchSubject = selectedSubjectFilter == null || item.subject == selectedSubjectFilter
-            val matchStatus = !showOnlyUnresolved || !item.isResolved
+            val isDue = !item.isResolved || (item.reviewStage in 1..3 && item.nextReviewAt <= nowMs)
+            val matchStatus = when {
+                showOnlyDue -> isDue
+                showOnlyUnresolved -> !item.isResolved
+                else -> true
+            }
             matchSubject && matchStatus
         }
     }
@@ -112,6 +145,34 @@ fun MistakesScreen(
                 singlePracticingItem = null
             },
             onDismiss = { singlePracticingItem = null }
+        )
+    }
+
+    // AI Variant + Targeted Diagnosis modal
+    if (aiVariantTargetItem != null) {
+        val item = aiVariantTargetItem!!
+        AiVariantPracticeDialog(
+            mistakeItem = item,
+            aiTutorService = resolvedAiTutor,
+            soundPlayer = soundPlayer,
+            ttsHelper = ttsHelper,
+            onSuccess = {
+                onResolveMistake(item.questionId)
+                onPracticeSuccessReward()
+                aiVariantTargetItem = null
+            },
+            onDismiss = { aiVariantTargetItem = null }
+        )
+    }
+
+    // Photo / Quick-Add custom mistake modal
+    if (showQuickAddDialog) {
+        QuickAddMistakeDialog(
+            onSaveMistake = { newItem ->
+                onRecordNewMistake?.invoke(newItem)
+                showQuickAddDialog = false
+            },
+            onDismiss = { showQuickAddDialog = false }
         )
     }
 
@@ -142,19 +203,33 @@ fun MistakesScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "📖 智慧错题本 · 针对练习",
-                        fontSize = 20.sp,
+                        text = "📖 智慧错题本 · 艾宾浩斯复习",
+                        fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
                         color = PrimarySun
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "自动记录闯关错题 · 支持针对性二次强化复习与实战练习",
+                        text = "自动记录错题 · 遗忘曲线记忆 · AI 智能变式精炼",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                if (onRecordNewMistake != null) {
+                    OutlinedButton(
+                        onClick = { showQuickAddDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .padding(end = 6.dp)
+                            .testTag("btn_quick_add_mistake")
+                    ) {
+                        Text(text = "📷 录错题", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PrimarySun)
+                    }
                 }
 
                 Box(
@@ -287,12 +362,37 @@ fun MistakesScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (showOnlyDue) Color(0xFFFFF3E0) else Color(0xFFF0F0F0))
+                            .clickable {
+                                showOnlyDue = !showOnlyDue
+                                if (showOnlyDue) showOnlyUnresolved = false
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("chip_due_review")
+                    ) {
+                        Text(
+                            text = if (showOnlyDue) "✓ ⏰ 到期复习 ($dueCount)" else "⏰ 到期复习 ($dueCount)",
+                            fontSize = 11.sp,
+                            color = if (showOnlyDue) Color(0xFFE65100) else Color.DarkGray,
+                            fontWeight = if (showOnlyDue) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (showOnlyUnresolved) WrongRed.copy(alpha = 0.15f) else Color(0xFFF0F0F0))
-                            .clickable { showOnlyUnresolved = !showOnlyUnresolved }
+                            .clickable {
+                                showOnlyUnresolved = !showOnlyUnresolved
+                                if (showOnlyUnresolved) showOnlyDue = false
+                            }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
@@ -346,6 +446,7 @@ fun MistakesScreen(
             MistakeDetailCard(
                 item = item,
                 onStartPractice = { singlePracticingItem = item },
+                onStartAiVariant = { aiVariantTargetItem = item },
                 onQuickResolve = { onResolveMistake(item.questionId) }
             )
         }
@@ -374,20 +475,28 @@ private fun FilterChip(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MistakeDetailCard(
     item: MistakeItem,
     onStartPractice: () -> Unit,
+    onStartAiVariant: () -> Unit = {},
     onQuickResolve: () -> Unit
 ) {
     var isExpanded by remember { mutableStateOf(false) }
+    val nowMs = System.currentTimeMillis()
+    val isDueReview = item.reviewStage in 1..3 && item.nextReviewAt <= nowMs
 
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            if (item.isResolved) CorrectGreen.copy(alpha = 0.4f) else Color(0xFFFFCCBC)
+            when {
+                isDueReview -> Color(0xFFFFB74D)
+                item.isResolved -> CorrectGreen.copy(alpha = 0.4f)
+                else -> Color(0xFFFFCCBC)
+            }
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = Modifier
@@ -402,18 +511,54 @@ private fun MistakeDetailCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(SecondarySky.copy(alpha = 0.12f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = "📚 ${item.textbookSource}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = SecondarySky
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(SecondarySky.copy(alpha = 0.12f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "📚 ${item.textbookSource}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SecondarySky
+                        )
+                    }
+                    if (item.wrongCount > 1) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(WrongLight)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "错${item.wrongCount}次",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = WrongRed
+                            )
+                        }
+                    }
+                    if (item.reviewStage > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isDueReview) Color(0xFFFFF3E0) else CorrectLight)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (isDueReview) "⏰ 到期(阶${item.reviewStage}/4)" else "记忆阶${item.reviewStage}/4",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDueReview) Color(0xFFE65100) else CorrectGreen
+                            )
+                        }
+                    }
                 }
 
                 if (item.isResolved) {
@@ -521,11 +666,7 @@ private fun MistakeDetailCard(
             Spacer(modifier = Modifier.height(8.dp))
 
             // Actions Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = if (isExpanded) "收起解析 ▴" else "展开查看深度解析 ▾",
                     fontSize = 11.sp,
@@ -534,7 +675,25 @@ private fun MistakeDetailCard(
                     modifier = Modifier.clickable { isExpanded = !isExpanded }
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(modifier = Modifier.height(8.dp))
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // AI Variant button
+                    OutlinedButton(
+                        onClick = onStartAiVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("btn_ai_variant_${item.questionId}")
+                    ) {
+                        Text(text = "🤖 AI 变式", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SecondarySky)
+                    }
+
                     // Targeted practice button
                     Button(
                         onClick = onStartPractice,
@@ -542,6 +701,7 @@ private fun MistakeDetailCard(
                             containerColor = if (item.isResolved) SecondarySky else PrimarySun
                         ),
                         shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier.height(34.dp)
                     ) {
                         Text(
@@ -555,6 +715,7 @@ private fun MistakeDetailCard(
                         OutlinedButton(
                             onClick = onQuickResolve,
                             shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier.height(34.dp)
                         ) {
                             Text(text = "标记已懂", fontSize = 11.sp)
@@ -1092,6 +1253,391 @@ private fun BatchPracticeDialog(
                             Text(text = "太棒啦，返回错题本", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * AI Variant Generation & Targeted Diagnosis Modal
+ */
+@Composable
+private fun AiVariantPracticeDialog(
+    mistakeItem: MistakeItem,
+    aiTutorService: AiTutorService,
+    soundPlayer: SoundPlayer?,
+    ttsHelper: TtsHelper?,
+    onSuccess: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var variantQuestion by remember(mistakeItem.questionId) { mutableStateOf<Question?>(null) }
+    var selectedIdx by remember(mistakeItem.questionId) { mutableStateOf<Int?>(null) }
+    var isSubmitted by remember(mistakeItem.questionId) { mutableStateOf(false) }
+    val diagnosis = remember(mistakeItem) { aiTutorService.getTargetedDiagnosis(mistakeItem) }
+
+    LaunchedEffect(mistakeItem.questionId) {
+        variantQuestion = aiTutorService.generateVariantQuestion(mistakeItem)
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White,
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(6.dp)
+                .testTag("ai_variant_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(18.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(text = "🤖", fontSize = 20.sp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "AI 老师变式出题与诊断",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SecondarySky
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "关闭", tint = Color.Gray)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Diagnosis card
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFE3F2FD))
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = diagnosis,
+                        fontSize = 12.sp,
+                        color = Color(0xFF0D47A1),
+                        lineHeight = 17.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                val q = variantQuestion
+                if (q == null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator(color = SecondarySky, modifier = Modifier.size(32.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(text = "AI 老师正在生成同考点变式题...", fontSize = 12.sp, color = Color.Gray)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = q.textbookSource,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimarySun
+                        )
+                        if (ttsHelper != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    ttsHelper.speak(q.questionText, isEnglish = q.subject == Subject.ENGLISH)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) {
+                                Text(text = "🔊 朗读", fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFDF5)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = q.questionText,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    q.options.forEachIndexed { idx, opt ->
+                        val isChosen = selectedIdx == idx
+                        val isCorrect = idx == q.correctOptionIndex
+                        val bgColor = when {
+                            isSubmitted && isCorrect -> CorrectLight
+                            isSubmitted && isChosen && !isCorrect -> WrongLight
+                            isChosen -> SecondarySky.copy(alpha = 0.14f)
+                            else -> Color(0xFFF6F6F6)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(bgColor)
+                                .clickable(enabled = !isSubmitted) {
+                                    soundPlayer?.playClick()
+                                    selectedIdx = idx
+                                }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${'A' + idx}. $opt",
+                                fontSize = 14.sp,
+                                fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (!isSubmitted) {
+                        Button(
+                            onClick = {
+                                isSubmitted = true
+                                if (selectedIdx == q.correctOptionIndex) {
+                                    soundPlayer?.playCorrect()
+                                } else {
+                                    soundPlayer?.playWrong()
+                                }
+                            },
+                            enabled = selectedIdx != null,
+                            colors = ButtonDefaults.buttonColors(containerColor = SecondarySky),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                        ) {
+                            Text(text = "提交变式练习", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        val passed = selectedIdx == q.correctOptionIndex
+                        Text(
+                            text = if (passed) "✅ 变式题举一反三成功！解析：${q.explanation}" else "💡 再思考一下哦~ ${q.explanation}",
+                            fontSize = 12.sp,
+                            color = if (passed) CorrectGreen else WrongRed,
+                            lineHeight = 18.sp
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = { if (passed) onSuccess() else onDismiss() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (passed) CorrectGreen else PrimarySun
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                        ) {
+                            Text(
+                                text = if (passed) "🎉 进阶记忆阶段并领奖励" else "记下解析，稍后再战",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Photo / Quick-Add Custom Mistake Dialog
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickAddMistakeDialog(
+    onSaveMistake: (MistakeItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedSubject by remember { mutableStateOf(Subject.MATH) }
+    var questionText by remember { mutableStateOf("") }
+    var wrongAnswerText by remember { mutableStateOf("") }
+    var correctAnswerText by remember { mutableStateOf("") }
+    var explanationText by remember { mutableStateOf("") }
+    var capturedPhoto by remember { mutableStateOf<Bitmap?>(null) }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap != null) {
+            capturedPhoto = bitmap
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White,
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(6.dp)
+                .testTag("quick_add_mistake_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(18.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "📷 拍照 / 手动录错题",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PrimarySun
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "关闭", tint = Color.Gray)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Subject.entries.forEach { subj ->
+                        FilterChip(
+                            title = "${subj.iconEmoji} ${subj.displayName}",
+                            isSelected = selectedSubject == subj,
+                            onClick = { selectedSubject = subj }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = { cameraLauncher.launch(null) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(text = if (capturedPhoto == null) "📷 拍摄作业错题照片（可选）" else "📷 重新拍摄照片")
+                }
+
+                if (capturedPhoto != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Image(
+                        bitmap = capturedPhoto!!.asImageBitmap(),
+                        contentDescription = "错题照片预览",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = questionText,
+                    onValueChange = { questionText = it },
+                    label = { Text("题目内容（必填）", fontSize = 12.sp) },
+                    singleLine = false,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = correctAnswerText,
+                    onValueChange = { correctAnswerText = it },
+                    label = { Text("正确答案（必填）", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = wrongAnswerText,
+                    onValueChange = { wrongAnswerText = it },
+                    label = { Text("当时错答（选填）", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = explanationText,
+                    onValueChange = { explanationText = it },
+                    label = { Text("订正笔记 / 解析（选填）", fontSize = 12.sp) },
+                    singleLine = false,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Button(
+                    onClick = {
+                        val trimmedQ = questionText.trim().ifEmpty { "拍照收录错题（见附图）" }
+                        val trimmedCorrect = correctAnswerText.trim()
+                        val trimmedWrong = wrongAnswerText.trim().ifEmpty { "未作答/粗心出错" }
+                        val opts = listOf(trimmedCorrect, trimmedWrong, "再检查一下条件", "需要画图分析").distinct()
+                        val now = System.currentTimeMillis()
+                        val newItem = MistakeItem(
+                            questionId = "custom_$now",
+                            subject = selectedSubject,
+                            questionText = trimmedQ,
+                            studentWrongAnswer = trimmedWrong,
+                            correctAnswer = trimmedCorrect,
+                            explanation = explanationText.trim().ifEmpty { "手工录入的重点错题，建议配合 AI 变式反复巩固！" },
+                            textbookSource = if (capturedPhoto != null) "📷 拍照录题" else "✏️ 手动录题",
+                            options = opts,
+                            correctOptionIndex = 0,
+                            timestamp = now,
+                            nextReviewAt = now
+                        )
+                        onSaveMistake(newItem)
+                    },
+                    enabled = correctAnswerText.isNotBlank() && (questionText.isNotBlank() || capturedPhoto != null),
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimarySun),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Text(text = "保存到智慧错题本", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

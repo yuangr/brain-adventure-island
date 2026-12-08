@@ -11,10 +11,14 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import com.example.model.AudioSettings
+import com.example.model.BgmTrack
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.sin
 
 class SoundPlayer(private val context: Context) {
@@ -29,10 +33,14 @@ class SoundPlayer(private val context: Context) {
     var bgmVolume: Float = 0.5f
     @Volatile
     var vibrationEnabled: Boolean = true
+    @Volatile
+    var bgmTrackId: String = BgmTrack.SUNNY_ISLAND.id
 
     private val audioExecutor = Executors.newCachedThreadPool()
     private val releaseScheduler = Executors.newSingleThreadScheduledExecutor()
     private val bgmLock = Any()
+    private val trackCache = ConcurrentHashMap<String, ShortArray>()
+
     @Volatile
     private var bgmTrack: AudioTrack? = null
     @Volatile
@@ -59,16 +67,21 @@ class SoundPlayer(private val context: Context) {
 
     fun updateSettings(settings: AudioSettings) {
         val prevBgmEnabled = this.bgmEnabled
+        val prevTrackId = this.bgmTrackId
         this.sfxEnabled = settings.sfxEnabled
         this.sfxVolume = settings.sfxVolume.coerceIn(0f, 1f)
         this.bgmEnabled = settings.bgmEnabled
         this.bgmVolume = settings.bgmVolume.coerceIn(0f, 1f)
         this.vibrationEnabled = settings.vibrationEnabled
+        this.bgmTrackId = BgmTrack.fromId(settings.bgmTrackId).id
 
-        if (bgmEnabled && !prevBgmEnabled) {
-            startBgm()
-        } else if (!bgmEnabled && prevBgmEnabled) {
+        if (!bgmEnabled && prevBgmEnabled) {
             stopBgm()
+        } else if (bgmEnabled && !prevBgmEnabled) {
+            startBgm()
+        } else if (bgmEnabled && prevTrackId != this.bgmTrackId) {
+            stopBgm()
+            startBgm()
         }
     }
 
@@ -79,37 +92,24 @@ class SoundPlayer(private val context: Context) {
         } catch (_: RejectedExecutionException) {}
     }
 
-    /**
-     * Lively, uplifting Major 7th chord arpeggio for correct answer (C5 - E5 - G5 - C6)
-     */
     fun playCorrect() {
         if (!sfxEnabled) return
         vibrate(45)
         runAudioTask {
-            // Frequencies: C5(523.25), E5(659.25), G5(783.99), C6(1046.50)
             val notes = listOf(523.25, 659.25, 783.99, 1046.50)
-            val noteDurationMs = 85
-            playArpeggio(notes, noteDurationMs, sfxVolume)
+            playArpeggio(notes, 85, sfxVolume)
         }
     }
 
-    /**
-     * Grand celebratory victory fanfare for level completion and rewards
-     */
     fun playVictory() {
         if (!sfxEnabled) return
         vibrate(180)
         runAudioTask {
-            // Fanfare notes: G4(392), C5(523), E5(659), G5(784), C6(1046)
             val notes = listOf(392.00, 523.25, 659.25, 783.99, 880.00, 1046.50)
-            val noteDurationMs = 110
-            playArpeggio(notes, noteDurationMs, sfxVolume * 1.1f)
+            playArpeggio(notes, 110, sfxVolume * 1.1f)
         }
     }
 
-    /**
-     * Sparkling chest open fanfare
-     */
     fun playChestOpen() {
         if (!sfxEnabled) return
         vibrate(120)
@@ -119,9 +119,6 @@ class SoundPlayer(private val context: Context) {
         }
     }
 
-    /**
-     * Sparkling bell chime for hints
-     */
     fun playHint() {
         if (!sfxEnabled) return
         vibrate(35)
@@ -131,9 +128,6 @@ class SoundPlayer(private val context: Context) {
         }
     }
 
-    /**
-     * Gentle, soft double tone for wrong answer (encouraging, not harsh)
-     */
     fun playWrong() {
         if (!sfxEnabled) return
         vibrate(100)
@@ -143,32 +137,27 @@ class SoundPlayer(private val context: Context) {
         }
     }
 
-    /**
-     * Star rating reveal chime with pitch based on star index (1, 2, 3)
-     */
     fun playStarDing(starIndex: Int) {
         if (!sfxEnabled) return
         vibrate(40)
         runAudioTask {
             val baseFreq = when (starIndex) {
-                1 -> 523.25 // C5
-                2 -> 659.25 // E5
-                else -> 783.99 // G5
+                1 -> 523.25
+                2 -> 659.25
+                else -> 783.99
             }
             playToneWave(baseFreq, 180, sfxVolume)
         }
     }
 
-    /**
-     * Start soft, cheerful background study music in loop
-     */
     fun startBgm() {
         synchronized(bgmLock) {
             if (isReleased || !bgmEnabled || isBgmRunning) return
             isBgmRunning = true
         }
+        val targetTrack = BgmTrack.fromId(bgmTrackId)
         runAudioTask {
-            runBgmLoop()
+            runBgmLoop(targetTrack)
         }
     }
 
@@ -186,45 +175,237 @@ class SoundPlayer(private val context: Context) {
         }
     }
 
+    private fun getOrSynthesizeBgm(track: BgmTrack, sampleRate: Int): ShortArray {
+        return trackCache.getOrPut(track.id) {
+            synthesizeBgmTrack(track, sampleRate)
+        }
+    }
+
     /**
-     * Procedural synthesis of a gentle, cheerful pentatonic background music loop (C4, D4, E4, G4, A4)
+     * Multi-voice polyphonic BGM synthesizer (Lead + Chord Arpeggio/Pad + Bass + Soft Groove)
      */
-    private fun runBgmLoop() {
-        val sampleRate = 22050
-        // Cheerful melody notes (frequencies in Hz)
-        val melody = listOf(
-            261.63, 329.63, 392.00, 329.63,
-            293.66, 392.00, 440.00, 392.00,
-            329.63, 392.00, 523.25, 440.00,
-            392.00, 329.63, 293.66, 261.63
-        )
+    fun synthesizeBgmTrack(track: BgmTrack, sampleRate: Int = 22050): ShortArray {
+        // 32 steps (8 bars in 4/4 eighth-feel or 4 bars in sixteenth/eighth)
+        val stepSeconds = 30.0 / track.bpm.toDouble() // 1 eighth note per step
+        val stepSamples = (sampleRate * stepSeconds).toInt()
+        val totalSteps = 32
+        val totalSamples = stepSamples * totalSteps
+        val mix = DoubleArray(totalSamples)
 
-        val noteDurationSeconds = 0.38
-        val totalSamplesPerNote = (sampleRate * noteDurationSeconds).toInt()
-        val totalSamples = totalSamplesPerNote * melody.size
-        val audioBuffer = ShortArray(totalSamples)
+        // Note frequencies helper
+        val c4 = 261.63; val d4 = 293.66; val e4 = 329.63; val f4 = 349.23
+        val g4 = 392.00; val a4 = 440.00; val b4 = 493.88
+        val c5 = 523.25; val d5 = 587.33; val e5 = 659.25; val f5 = 698.46
+        val g5 = 783.99; val a5 = 880.00
+        val c3 = 130.81; val d3 = 146.83; val e3 = 164.81; val f3 = 174.61
+        val g3 = 196.00; val a3 = 220.00
 
-        for (i in melody.indices) {
-            val freq = melody[i]
-            val startIndex = i * totalSamplesPerNote
-            for (j in 0 until totalSamplesPerNote) {
-                val t = j.toDouble() / sampleRate
-                // Soft bell-like decay envelope
-                val progress = j.toDouble() / totalSamplesPerNote
-                val envelope = (1.0 - progress) * (1.0 - progress)
-                // Fundamental + soft overtone
-                val sampleValue = (sin(2 * PI * freq * t) * 0.75 + sin(4 * PI * freq * t) * 0.25) * envelope
-                val scaledSample = (sampleValue * 32767 * 0.25).toInt().coerceIn(-32768, 32767)
-                audioBuffer[startIndex + j] = scaledSample.toShort()
+        // Track-specific melodies (32 steps, 0.0 = rest/sustain) & 4-bar chords (8 steps per bar)
+        val melody: DoubleArray
+        val bassRoots: DoubleArray // 4 bars -> 4 roots
+        val chords: Array<DoubleArray> // 4 bars -> triad frequencies
+        val hasPercussion: Boolean
+
+        when (track) {
+            BgmTrack.SUNNY_ISLAND -> {
+                // Bright C major island marimba melody (I - V - vi - IV)
+                melody = doubleArrayOf(
+                    e5, 0.0, g5, e5, c5, 0.0, d5, e5,
+                    d5, 0.0, g4, b4, d5, 0.0, c5, b4,
+                    c5, 0.0, e5, a4, c5, 0.0, e5, d5,
+                    f5, e5, d5, c5, b4, 0.0, g4, 0.0
+                )
+                bassRoots = doubleArrayOf(c3, g3 / 2.0, a3 / 2.0, f3 / 2.0)
+                chords = arrayOf(
+                    doubleArrayOf(c4, e4, g4),
+                    doubleArrayOf(g3, b4 / 2.0, d4),
+                    doubleArrayOf(a3, c4, e4),
+                    doubleArrayOf(f3, a3, c4)
+                )
+                hasPercussion = true
+            }
+            BgmTrack.STARRY_STUDY -> {
+                // Gentle music-box waltz-like lullaby in F/C dreamy pentatonic
+                melody = doubleArrayOf(
+                    c5, 0.0, e5, 0.0, g5, 0.0, e5, 0.0,
+                    d5, 0.0, f5, 0.0, a4, 0.0, d5, 0.0,
+                    e5, 0.0, g5, 0.0, c5, 0.0, e5, 0.0,
+                    d5, 0.0, c5, 0.0, g4, 0.0, 0.0, 0.0
+                )
+                bassRoots = doubleArrayOf(c3, d3, a3 / 2.0, g3 / 2.0)
+                chords = arrayOf(
+                    doubleArrayOf(c4, e4, g4),
+                    doubleArrayOf(d4, f4, a4),
+                    doubleArrayOf(a3, c4, e4),
+                    doubleArrayOf(g3, d4, g4)
+                )
+                hasPercussion = false
+            }
+            BgmTrack.FOREST_ADVENTURE -> {
+                // Playful bouncy adventure theme
+                melody = doubleArrayOf(
+                    g4, c5, e5, c5, g5, 0.0, e5, 0.0,
+                    f5, e5, d5, c5, d5, 0.0, g4, 0.0,
+                    a4, c5, e5, a5, g5, 0.0, e5, c5,
+                    d5, e5, f5, d5, c5, 0.0, 0.0, 0.0
+                )
+                bassRoots = doubleArrayOf(c3, f3 / 2.0, a3 / 2.0, g3 / 2.0)
+                chords = arrayOf(
+                    doubleArrayOf(c4, e4, g4),
+                    doubleArrayOf(f3, a3, c4),
+                    doubleArrayOf(a3, c4, e4),
+                    doubleArrayOf(g3, b4 / 2.0, d4)
+                )
+                hasPercussion = true
+            }
+            BgmTrack.CLASSICAL_STUDY -> {
+                // Chinese pentatonic academy flute melody (Gong-Shang-Jue-Zhi-Yu: C-D-E-G-A)
+                melody = doubleArrayOf(
+                    e5, 0.0, d5, e5, g5, 0.0, e5, d5,
+                    c5, 0.0, d5, 0.0, a4, 0.0, g4, 0.0,
+                    a4, c5, d5, e5, g5, 0.0, a5, 0.0,
+                    g5, e5, d5, c5, d5, 0.0, c5, 0.0
+                )
+                bassRoots = doubleArrayOf(c3, g3 / 2.0, a3 / 2.0, c3)
+                chords = arrayOf(
+                    doubleArrayOf(c4, g4),
+                    doubleArrayOf(d4, a4),
+                    doubleArrayOf(a3, e4),
+                    doubleArrayOf(g3, d4)
+                )
+                hasPercussion = false
+            }
+            BgmTrack.ARCADE_BLITZ -> {
+                // Energetic chiptune arpeggio race theme
+                melody = doubleArrayOf(
+                    c5, e5, g5, c5, e5, g5, a5, g5,
+                    f5, d5, b4, d5, g5, f5, e5, d5,
+                    e5, c5, a4, c5, e5, g5, f5, e5,
+                    d5, f5, e5, d5, c5, 0.0, g4, 0.0
+                )
+                bassRoots = doubleArrayOf(c3, g3 / 2.0, a3 / 2.0, g3 / 2.0)
+                chords = arrayOf(
+                    doubleArrayOf(c4, e4, g4),
+                    doubleArrayOf(g3, b4 / 2.0, d4),
+                    doubleArrayOf(a3, c4, e4),
+                    doubleArrayOf(f3, a3, d4)
+                )
+                hasPercussion = true
             }
         }
 
+        // Render Lead Melody + Arpeggio Harmony + Bass + Subtle Percussion
+        for (step in 0 until totalSteps) {
+            val barIdx = step / 8
+            val barStep = step % 8
+            val startSample = step * stepSamples
+            val freq = melody[step]
+            val chord = chords[barIdx]
+            val bassFreq = bassRoots[barIdx]
+            val arpFreq = chord[step % chord.size]
+
+            for (j in 0 until stepSamples) {
+                val sampleIdx = startSample + j
+                val t = sampleIdx.toDouble() / sampleRate
+                val localProgress = j.toDouble() / stepSamples
+
+                var voice = 0.0
+
+                // 1. Lead voice with distinct timbre per track
+                if (freq > 0.0) {
+                    val leadEnv = when (track) {
+                        BgmTrack.STARRY_STUDY -> exp(-3.5 * localProgress)
+                        BgmTrack.CLASSICAL_STUDY -> {
+                            val attack = (localProgress / 0.12).coerceAtMost(1.0)
+                            val release = ((1.0 - localProgress) / 0.18).coerceAtMost(1.0)
+                            attack * release
+                        }
+                        BgmTrack.ARCADE_BLITZ -> (1.0 - localProgress * 0.7)
+                        else -> (1.0 - localProgress) * (1.0 - localProgress * 0.5)
+                    }
+                    val leadWave = when (track) {
+                        BgmTrack.SUNNY_ISLAND ->
+                            sin(2 * PI * freq * t) * 0.72 + sin(4 * PI * freq * t) * 0.20 + sin(6 * PI * freq * t) * 0.08
+                        BgmTrack.STARRY_STUDY ->
+                            sin(2 * PI * freq * t) * 0.82 + sin(4 * PI * freq * t) * 0.14 + sin(8 * PI * freq * t) * 0.04
+                        BgmTrack.FOREST_ADVENTURE ->
+                            sin(2 * PI * freq * t) * 0.68 + sin(4 * PI * freq * t) * 0.24 + sin(6 * PI * freq * t) * 0.08
+                        BgmTrack.CLASSICAL_STUDY -> {
+                            val vibrato = sin(2 * PI * 5.2 * t) * 0.004 * freq
+                            sin(2 * PI * (freq + vibrato) * t) * 0.78 + sin(6 * PI * freq * t) * 0.14 + sin(10 * PI * freq * t) * 0.08
+                        }
+                        BgmTrack.ARCADE_BLITZ -> {
+                            // Soft triangle + subtle square harmonic for cheerful chiptune feel
+                            val s1 = sin(2 * PI * freq * t)
+                            val s3 = sin(6 * PI * freq * t) / 3.0
+                            val s5 = sin(10 * PI * freq * t) / 5.0
+                            (s1 + s3 * 0.45 + s5 * 0.25) * 0.78
+                        }
+                    }
+                    voice += leadWave * leadEnv * 0.46
+                }
+
+                // 2. Soft chord arpeggio accompaniment
+                val arpEnv = exp(-4.0 * localProgress)
+                val arpWave = sin(2 * PI * arpFreq * t) * 0.85 + sin(4 * PI * arpFreq * t) * 0.15
+                voice += arpWave * arpEnv * 0.22
+
+                // 3. Warm sustained chord pad on bar starts & mid-bars (soft background glue)
+                var padSum = 0.0
+                for (cf in chord) {
+                    padSum += sin(2 * PI * cf * t)
+                }
+                voice += (padSum / chord.size) * 0.10
+
+                // 4. Bass pulse on beats (steps 0, 2, 4, 6)
+                if (barStep % 2 == 0) {
+                    val bassEnv = exp(-3.2 * localProgress)
+                    val bassWave = sin(2 * PI * bassFreq * t) * 0.8 + sin(4 * PI * bassFreq * t) * 0.2
+                    voice += bassWave * bassEnv * 0.26
+                }
+
+                // 5. Light soft rhythmic tick / shaker on upbeat tracks
+                if (hasPercussion && localProgress < 0.18) {
+                    val isKick = (barStep == 0 || barStep == 4)
+                    val percEnv = exp(-28.0 * localProgress)
+                    val percWave = if (isKick) {
+                        sin(2 * PI * (95.0 - 45.0 * localProgress) * t) * 0.20
+                    } else {
+                        // Crisp gentle woodblock tap
+                        sin(2 * PI * 920.0 * t) * 0.07
+                    }
+                    voice += percWave * percEnv
+                }
+
+                mix[sampleIdx] = voice
+            }
+        }
+
+        // Normalize to comfortable non-clipping 16-bit PCM
+        var peak = 0.001
+        for (v in mix) {
+            val av = abs(v)
+            if (av > peak) peak = av
+        }
+        val gain = (0.55 / peak).coerceAtMost(0.75)
+        val buffer = ShortArray(totalSamples)
+        for (i in 0 until totalSamples) {
+            buffer[i] = (mix[i] * gain * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        return buffer
+    }
+
+    private fun runBgmLoop(bgmPreset: BgmTrack) {
+        val sampleRate = 22050
+        val audioBuffer = getOrSynthesizeBgm(bgmPreset, sampleRate)
+
         try {
-            val minBufferSize = AudioTrack.getMinBufferSize(
+            val minBuf = AudioTrack.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            )
+            ).coerceAtLeast(4096)
+            val bufferSizeBytes = (audioBuffer.size * 2).coerceAtLeast(minBuf)
 
             val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 AudioTrack.Builder()
@@ -241,7 +422,7 @@ class SoundPlayer(private val context: Context) {
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build()
                     )
-                    .setBufferSizeInBytes(totalSamples * 2)
+                    .setBufferSizeInBytes(bufferSizeBytes)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
             } else {
@@ -251,13 +432,13 @@ class SoundPlayer(private val context: Context) {
                     sampleRate,
                     AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                    totalSamples * 2,
+                    bufferSizeBytes,
                     AudioTrack.MODE_STREAM
                 )
             }
 
             synchronized(bgmLock) {
-                if (!isBgmRunning || isReleased) {
+                if (!isBgmRunning || isReleased || bgmTrackId != bgmPreset.id) {
                     try {
                         track.release()
                     } catch (_: Exception) {}
@@ -267,9 +448,9 @@ class SoundPlayer(private val context: Context) {
                 track.play()
             }
 
-            while (isBgmRunning && bgmEnabled && !isReleased) {
+            while (isBgmRunning && bgmEnabled && !isReleased && bgmTrackId == bgmPreset.id) {
                 val activeTrack = synchronized(bgmLock) { bgmTrack } ?: break
-                val currentVol = (bgmVolume * 0.8f).coerceIn(0f, 1f)
+                val currentVol = (bgmVolume * 0.85f).coerceIn(0f, 1f)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                     activeTrack.setVolume(currentVol)
                 } else {
@@ -297,7 +478,6 @@ class SoundPlayer(private val context: Context) {
         val totalDurationMs = noteDurationMs * notes.size + 120
         val totalSamples = (sampleRate * totalDurationMs / 1000)
         val audioBuffer = ShortArray(totalSamples)
-
         val noteDurationSamples = (sampleRate * noteDurationMs / 1000)
 
         for (i in notes.indices) {
@@ -313,7 +493,6 @@ class SoundPlayer(private val context: Context) {
                 val envelope = (1.0 - progress) * (1.0 - progress)
                 val sampleValue = (sin(2 * PI * freq * t) * 0.8 + sin(4 * PI * freq * t) * 0.2) * envelope
                 val intSample = (sampleValue * 32767 * volume).toInt().coerceIn(-32768, 32767)
-                // Mix with existing
                 val mixed = (audioBuffer[targetIndex] + intSample).coerceIn(-32768, 32767)
                 audioBuffer[targetIndex] = mixed.toShort()
             }
@@ -380,7 +559,6 @@ class SoundPlayer(private val context: Context) {
                 track.setStereoVolume(effectiveVol, effectiveVol)
             }
             track.play()
-            // Schedule non-blocking release after playback completes
             val delayMs = (audioBuffer.size * 1000L / sampleRate) + 80L
             if (!isReleased && !releaseScheduler.isShutdown) {
                 try {
@@ -403,7 +581,6 @@ class SoundPlayer(private val context: Context) {
                 } catch (_: Exception) {}
             }
         } catch (_: Exception) {
-            // Fallback to ToneGenerator
             try {
                 toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP2, 150)
             } catch (_: Exception) {}

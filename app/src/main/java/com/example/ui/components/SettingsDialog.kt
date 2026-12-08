@@ -48,8 +48,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.window.Dialog
 import com.example.model.AudioSettings
+import com.example.model.BgmTrack
 import com.example.ui.theme.JoyYellow
 import com.example.ui.theme.PrimarySun
 import com.example.ui.theme.SecondarySky
@@ -60,15 +63,18 @@ fun SettingsDialog(
     currentSettings: AudioSettings,
     soundPlayer: SoundPlayer,
     onSaveSettings: (AudioSettings) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenParentCenter: (() -> Unit)? = null
 ) {
     var sfxEnabled by remember { mutableStateOf(currentSettings.sfxEnabled) }
     var sfxVolume by remember { mutableFloatStateOf(currentSettings.sfxVolume) }
 
     var bgmEnabled by remember { mutableStateOf(currentSettings.bgmEnabled) }
     var bgmVolume by remember { mutableFloatStateOf(currentSettings.bgmVolume) }
+    var selectedTrackId by remember { mutableStateOf(currentSettings.bgmTrackId) }
 
     var vibrationEnabled by remember { mutableStateOf(currentSettings.vibrationEnabled) }
+    var ttsEnabled by remember { mutableStateOf(currentSettings.ttsEnabled) }
 
     val handleCancel: () -> Unit = {
         soundPlayer.updateSettings(currentSettings)
@@ -322,7 +328,113 @@ fun SettingsDialog(
                                 ),
                                 modifier = Modifier.testTag("bgm_volume_slider")
                             )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "🎵 选择背景音乐曲风（点击即时试听切换）",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SecondarySky
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                BgmTrack.entries.forEach { track ->
+                                    val isTrackSelected = selectedTrackId == track.id
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (isTrackSelected) SecondarySky.copy(alpha = 0.14f) else Color.White)
+                                            .border(
+                                                if (isTrackSelected) 1.5.dp else 1.dp,
+                                                if (isTrackSelected) SecondarySky else Color(0xFFE0E0E0),
+                                                RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable {
+                                                selectedTrackId = track.id
+                                                soundPlayer.updateSettings(
+                                                    AudioSettings(
+                                                        sfxEnabled = sfxEnabled,
+                                                        sfxVolume = sfxVolume,
+                                                        bgmEnabled = true,
+                                                        bgmVolume = bgmVolume,
+                                                        vibrationEnabled = vibrationEnabled,
+                                                        bgmTrackId = track.id,
+                                                        ttsEnabled = ttsEnabled
+                                                    )
+                                                )
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(text = track.emoji, fontSize = 18.sp)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${track.displayName}（${track.bpm} BPM）",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isTrackSelected) SecondarySky else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = track.moodDesc,
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (isTrackSelected) {
+                                            Text(text = "播放中 ♪", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = SecondarySky)
+                                        }
+                                    }
+                                }
+                            }
                         }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Section 2.5: TTS Read Aloud Toggle
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F8E9)),
+                    border = BorderStroke(1.dp, Color(0xFFAED581)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Text(text = "🗣️", fontSize = 20.sp)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "语音朗读题目 (TTS)",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "支持低年级语文与英语单词/句型发音朗读",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Switch(
+                            checked = ttsEnabled,
+                            onCheckedChange = { ttsEnabled = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = Color(0xFF66BB6A)
+                            )
+                        )
                     }
                 }
 
@@ -375,7 +487,21 @@ fun SettingsDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                if (onOpenParentCenter != null) {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenParentCenter()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(42.dp)
+                    ) {
+                        Text("👨‍👩‍👧 进入家长中心（多孩档案 / 护眼提醒 / 周报）", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
 
                 // Action Buttons
                 Row(
@@ -389,7 +515,17 @@ fun SettingsDialog(
                             bgmEnabled = true
                             bgmVolume = 0.5f
                             vibrationEnabled = true
-                            val defaultSettings = AudioSettings(true, 0.8f, true, 0.5f, true)
+                            selectedTrackId = BgmTrack.SUNNY_ISLAND.id
+                            ttsEnabled = true
+                            val defaultSettings = AudioSettings(
+                                sfxEnabled = true,
+                                sfxVolume = 0.8f,
+                                bgmEnabled = true,
+                                bgmVolume = 0.5f,
+                                vibrationEnabled = true,
+                                bgmTrackId = BgmTrack.SUNNY_ISLAND.id,
+                                ttsEnabled = true
+                            )
                             soundPlayer.updateSettings(defaultSettings)
                             onSaveSettings(defaultSettings)
                         },
@@ -409,7 +545,9 @@ fun SettingsDialog(
                                 sfxVolume = sfxVolume,
                                 bgmEnabled = bgmEnabled,
                                 bgmVolume = bgmVolume,
-                                vibrationEnabled = vibrationEnabled
+                                vibrationEnabled = vibrationEnabled,
+                                bgmTrackId = selectedTrackId,
+                                ttsEnabled = ttsEnabled
                             )
                             soundPlayer.updateSettings(newSettings)
                             onSaveSettings(newSettings)

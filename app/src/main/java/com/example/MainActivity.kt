@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -42,17 +43,19 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.data.ProgressManager
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.QuestionRepository
-import com.example.data.db.AppDatabase
-import com.example.data.db.QuestionDbRepository
 import com.example.data.db.toDomainModel
 import com.example.model.StageInfo
 import com.example.ui.components.AchievementUnlockDialog
 import com.example.ui.components.DailyCheckInDialog
+import com.example.ui.components.EyeCareReminderDialog
+import com.example.ui.components.ParentCenterDialog
 import com.example.ui.screens.BadgeScreen
 import com.example.ui.screens.DailyChallengeScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.MatchingGameScreen
+import com.example.ui.screens.MathBlitzScreen
 import com.example.ui.screens.MistakesScreen
 import com.example.ui.screens.PetScreen
 import com.example.ui.screens.QuizScreen
@@ -61,8 +64,9 @@ import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.PrimarySun
 import com.example.ui.theme.SecondarySky
 import com.example.util.SoundPlayer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.example.util.TtsHelper
+import com.example.viewmodel.MainViewModel
+import kotlinx.coroutines.delay
 import kotlin.random.Random
 
 enum class MainTab(val title: String, val iconEmoji: String) {
@@ -86,19 +90,16 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun MainApp() {
+fun MainApp(mainViewModel: MainViewModel = viewModel()) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val progressManager = remember { ProgressManager(context) }
+    val progressManager by mainViewModel.progressManager.collectAsState()
+    val profiles by mainViewModel.profiles.collectAsState()
+    val activeProfile by mainViewModel.activeProfile.collectAsState()
+    val parentSettings by mainViewModel.parentSettings.collectAsState()
     val soundPlayer = remember { SoundPlayer(context) }
-    val appDatabase = remember { AppDatabase.getDatabase(context) }
-    val questionDbRepository = remember { QuestionDbRepository(appDatabase.questionDao()) }
-
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            AppDatabase.populateDatabase(appDatabase.questionDao())
-        }
-    }
+    val ttsHelper = remember { TtsHelper(context) }
+    val questionDbRepository = mainViewModel.questionDbRepository
 
     val currentGrade by progressManager.currentGrade.collectAsState()
     val currentSubject by progressManager.currentSubject.collectAsState()
@@ -115,14 +116,23 @@ fun MainApp() {
     val newlyUnlockedBadge by progressManager.newlyUnlockedBadge.collectAsState()
     val dailyChallengeTask by progressManager.dailyChallengeTask.collectAsState()
     val progressVersion by progressManager.progressVersion.collectAsState()
+    val powerUpCounts by progressManager.powerUpCounts.collectAsState()
+    val mathBlitzBestScore by progressManager.mathBlitzBestScore.collectAsState()
 
     val latestAudioSettings by rememberUpdatedState(audioSettings)
+    var isForeground by remember { mutableStateOf(true) }
+    var studiedMinutes by remember { mutableIntStateOf(0) }
+    var showEyeCareDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> soundPlayer.stopBgm()
+                Lifecycle.Event.ON_STOP -> {
+                    isForeground = false
+                    soundPlayer.stopBgm()
+                }
                 Lifecycle.Event.ON_START -> {
+                    isForeground = true
                     if (latestAudioSettings.bgmEnabled) {
                         soundPlayer.startBgm()
                     }
@@ -134,23 +144,66 @@ fun MainApp() {
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             soundPlayer.release()
+            ttsHelper.release()
         }
     }
 
-    var showCheckInDialog by remember { mutableStateOf(!progressManager.hasCheckedInToday()) }
+    LaunchedEffect(parentSettings.eyeCareMinutes) {
+        if (parentSettings.eyeCareMinutes > 0) {
+            var elapsedSecs = 0
+            while (true) {
+                delay(60_000L)
+                if (isForeground) {
+                    elapsedSecs += 60
+                    val mins = elapsedSecs / 60
+                    if (mins >= parentSettings.eyeCareMinutes) {
+                        studiedMinutes = mins
+                        showEyeCareDialog = true
+                        elapsedSecs = 0
+                    }
+                }
+            }
+        }
+    }
+
+    var showCheckInDialog by remember(progressManager) { mutableStateOf(!progressManager.hasCheckedInToday()) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showParentCenterDialog by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     var activeQuizStage by remember { mutableStateOf<StageInfo?>(null) }
     var isDailyChallengeActive by remember { mutableStateOf(false) }
+    var isMathBlitzActive by remember { mutableStateOf(false) }
+    var isMatchingGameActive by remember { mutableStateOf(false) }
 
-    // Synchronize SoundPlayer with persisted AudioSettings and start BGM if enabled
-    androidx.compose.runtime.LaunchedEffect(audioSettings) {
+    // Synchronize SoundPlayer & TtsHelper with persisted AudioSettings
+    LaunchedEffect(audioSettings) {
         soundPlayer.updateSettings(audioSettings)
+        ttsHelper.isEnabled = audioSettings.ttsEnabled
         if (audioSettings.bgmEnabled) {
             soundPlayer.startBgm()
         } else {
             soundPlayer.stopBgm()
         }
+    }
+
+    if (showEyeCareDialog) {
+        EyeCareReminderDialog(
+            minutesStudied = studiedMinutes,
+            onContinue = { showEyeCareDialog = false }
+        )
+    }
+
+    if (showParentCenterDialog) {
+        ParentCenterDialog(
+            profiles = profiles,
+            activeProfile = activeProfile,
+            parentSettings = parentSettings,
+            weeklyReportText = progressManager.generateWeeklyReportText(),
+            onSwitchProfile = { profileId -> mainViewModel.switchProfile(profileId) },
+            onCreateProfile = { name, emoji, gradeNum -> mainViewModel.createProfile(name, emoji, gradeNum) },
+            onUpdateParentSettings = { updated -> mainViewModel.updateParentSettings(updated) },
+            onDismiss = { showParentCenterDialog = false }
+        )
     }
 
     // Audio & Game Settings Dialog
@@ -161,7 +214,11 @@ fun MainApp() {
             onSaveSettings = { newSettings ->
                 progressManager.updateAudioSettings(newSettings)
             },
-            onDismiss = { showSettingsDialog = false }
+            onDismiss = { showSettingsDialog = false },
+            onOpenParentCenter = {
+                showSettingsDialog = false
+                showParentCenterDialog = true
+            }
         )
     }
 
@@ -229,6 +286,7 @@ fun MainApp() {
                     bonus
                 },
                 onExitQuiz = {
+                    ttsHelper.stop()
                     activeQuizStage = null
                 },
                 onNextStage = {
@@ -240,7 +298,10 @@ fun MainApp() {
                             stars = progressManager.getStageStars(stage.grade, stage.subject, nextLevelNum)
                         )
                     activeQuizStage = nextStage
-                }
+                },
+                ttsHelper = ttsHelper,
+                powerUpCounts = powerUpCounts,
+                onUsePowerUp = { type -> progressManager.consumePowerUp(type) }
             )
         }
         return
@@ -260,7 +321,40 @@ fun MainApp() {
                 activeTab = MainTab.PET
             },
             onExit = {
+                ttsHelper.stop()
                 isDailyChallengeActive = false
+            },
+            ttsHelper = ttsHelper
+        )
+        return
+    }
+
+    // If currently in 60s Math Blitz
+    if (isMathBlitzActive) {
+        MathBlitzScreen(
+            grade = currentGrade,
+            bestScore = mathBlitzBestScore,
+            soundPlayer = soundPlayer,
+            onFinish = { score, correctCount ->
+                progressManager.recordMathBlitzResult(score, correctCount)
+            },
+            onExit = {
+                isMathBlitzActive = false
+            }
+        )
+        return
+    }
+
+    // If currently in Poetry & Vocab Matching Game
+    if (isMatchingGameActive) {
+        MatchingGameScreen(
+            grade = currentGrade,
+            soundPlayer = soundPlayer,
+            onComplete = { correctPairs ->
+                progressManager.recordMatchingGameResult(correctPairs)
+            },
+            onExit = {
+                isMatchingGameActive = false
             }
         )
         return
@@ -344,7 +438,14 @@ fun MainApp() {
                         maxStreak = maxStreak,
                         onViewAllBadges = { activeTab = MainTab.BADGES },
                         dailyTask = dailyChallengeTask,
-                        onStartDailyChallenge = { isDailyChallengeActive = true }
+                        onStartDailyChallenge = { isDailyChallengeActive = true },
+                        onStartMathBlitz = { isMathBlitzActive = true },
+                        onStartMatchingGame = { isMatchingGameActive = true },
+                        mathBlitzBestScore = mathBlitzBestScore,
+                        dueMistakesCount = progressManager.getDueMistakesCount(),
+                        onNavigateToMistakes = { activeTab = MainTab.MISTAKES },
+                        activeProfile = activeProfile,
+                        onOpenParentCenter = { showParentCenterDialog = true }
                     )
                 }
                 MainTab.STATS -> {
@@ -360,7 +461,13 @@ fun MainApp() {
                         shopItems = shopItems,
                         onSwitchSpecies = { progressManager.switchMascot(it) },
                         onEquipItem = { progressManager.equipItem(it) },
-                        onBuyItem = { progressManager.buyShopItem(it) }
+                        onBuyItem = { progressManager.buyShopItem(it) },
+                        diamonds = diamonds,
+                        powerUpCounts = powerUpCounts,
+                        onFeedMascot = { progressManager.feedMascot() },
+                        onPetMascot = { progressManager.petMascot() },
+                        onBuyPowerUp = { progressManager.buyPowerUp(it) },
+                        onOpenBlindBox = { progressManager.openDiamondBlindBox() }
                     )
                 }
                 MainTab.BADGES -> {
@@ -373,6 +480,8 @@ fun MainApp() {
                     MistakesScreen(
                         mistakes = mistakes,
                         soundPlayer = soundPlayer,
+                        aiTutorService = mainViewModel.aiTutorService,
+                        ttsHelper = ttsHelper,
                         onResolveMistake = {
                             progressManager.resolveMistake(it)
                             progressManager.updateBadgeProgress("review_mistake", 1)
@@ -380,6 +489,9 @@ fun MainApp() {
                         onPracticeSuccessReward = {
                             progressManager.addCoins(20)
                             progressManager.addMascotExp(15)
+                        },
+                        onRecordNewMistake = { newItem ->
+                            progressManager.recordMistake(newItem)
                         }
                     )
                 }

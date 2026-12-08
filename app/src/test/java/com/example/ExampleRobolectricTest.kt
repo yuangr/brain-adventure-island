@@ -2,13 +2,25 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.AiTutorService
 import com.example.data.ProgressManager
 import com.example.data.QuestionRepository
 import com.example.data.db.toDomainModel
 import com.example.data.db.toEntity
+import com.example.model.AudioSettings
+import com.example.model.BgmTrack
 import com.example.model.Grade
+import com.example.model.MascotSpecies
+import com.example.model.MistakeItem
+import com.example.model.PowerUpType
 import com.example.model.Subject
+import com.example.ui.screens.MatchingDataBank
+import com.example.ui.screens.MatchingMode
+import com.example.ui.screens.MathBlitzGenerator
+import com.example.util.SoundPlayer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -543,6 +555,226 @@ class ExampleRobolectricTest {
         assertEquals(originalMulti.isMultipleChoice, restored.isMultipleChoice)
         assertEquals(originalMulti.correctOptionIndices, restored.correctOptionIndices)
         assertEquals(originalMulti.eliminatedOptionIndices, restored.eliminatedOptionIndices)
+    }
+
+    @Test
+    fun `test 5 BgmTrack options and polyphonic synthesis and TTS settings persistence`() {
+        assertEquals(5, BgmTrack.entries.size)
+        BgmTrack.entries.forEach { track ->
+            assertEquals(track, BgmTrack.fromId(track.id))
+        }
+        assertEquals(BgmTrack.SUNNY_ISLAND, BgmTrack.fromId("unknown_track_id"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val soundPlayer = SoundPlayer(context)
+        try {
+            val waveforms = BgmTrack.entries.map { track ->
+                val pcm = soundPlayer.synthesizeBgmTrack(track, sampleRate = 8000)
+                assertTrue("Synthesized PCM for ${track.id} should be non-empty", pcm.isNotEmpty())
+                assertTrue("Synthesized PCM for ${track.id} should contain audio signal", pcm.any { it != 0.toShort() })
+                pcm
+            }
+            // Different tracks should produce distinct waveforms
+            assertFalse(waveforms[0].contentEquals(waveforms[1]))
+            assertFalse(waveforms[3].contentEquals(waveforms[4]))
+        } finally {
+            soundPlayer.release()
+        }
+
+        val prefsName = "test_prefs_audio_${System.nanoTime()}"
+        val manager = ProgressManager(context, prefsName = prefsName)
+        manager.updateAudioSettings(
+            AudioSettings(
+                bgmEnabled = true,
+                bgmVolume = 0.7f,
+                bgmTrackId = BgmTrack.CLASSICAL_STUDY.id,
+                ttsEnabled = false
+            )
+        )
+        val reloaded = ProgressManager(context, prefsName = prefsName)
+        assertEquals(BgmTrack.CLASSICAL_STUDY.id, reloaded.audioSettings.value.bgmTrackId)
+        assertEquals(false, reloaded.audioSettings.value.ttsEnabled)
+    }
+
+    @Test
+    fun `test diamond powerUps and blind box economy`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefsName = "test_prefs_economy_${System.nanoTime()}"
+        val manager = ProgressManager(context, prefsName = prefsName)
+
+        val initialDiamonds = manager.diamonds.value
+        manager.addDiamonds(20)
+        assertEquals(initialDiamonds + 20, manager.diamonds.value)
+
+        val shieldBought = manager.buyPowerUp(PowerUpType.SHIELD)
+        assertTrue(shieldBought)
+        assertEquals(initialDiamonds + 20 - PowerUpType.SHIELD.diamondPrice, manager.diamonds.value)
+        assertEquals(1, manager.powerUpCounts.value[PowerUpType.SHIELD])
+
+        assertTrue(manager.consumePowerUp(PowerUpType.SHIELD))
+        assertEquals(0, manager.powerUpCounts.value[PowerUpType.SHIELD])
+        assertFalse(manager.consumePowerUp(PowerUpType.SHIELD))
+
+        val beforeBlindBox = manager.diamonds.value
+        val rewardText = manager.openDiamondBlindBox()
+        assertNotNull(rewardText)
+        assertEquals(beforeBlindBox - 5, manager.diamonds.value)
+    }
+
+    @Test
+    fun `test mascot mood feeding petting and species perks`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefsName = "test_prefs_mascot_${System.nanoTime()}"
+        val manager = ProgressManager(context, prefsName = prefsName)
+
+        assertEquals(Subject.CHINESE, MascotSpecies.RABBIT.perkSubject)
+        assertEquals(Subject.MATH, MascotSpecies.FAWN.perkSubject)
+        assertEquals(Subject.ENGLISH, MascotSpecies.KITTY.perkSubject)
+        MascotSpecies.entries.forEach { species ->
+            assertTrue(species.perkDescription.isNotBlank())
+        }
+
+        val moodAfterPet = manager.petMascot()
+        assertTrue(moodAfterPet in 0..100)
+        assertEquals(moodAfterPet, manager.mascot.value.moodScore)
+
+        manager.addCoins(100)
+        val coinsBeforeFeed = manager.coins.value
+        val expBeforeFeed = manager.mascot.value.exp
+        assertTrue(manager.feedMascot())
+        assertTrue(manager.coins.value < coinsBeforeFeed)
+        assertTrue(manager.mascot.value.exp > expBeforeFeed || manager.mascot.value.level > 1)
+    }
+
+    @Test
+    fun `test Room MistakeDao CRUD and Ebbinghaus spaced repetition`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(context, com.example.data.db.AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val mistakeDao = db.mistakeDao()
+            val now = System.currentTimeMillis()
+            val sample = MistakeItem(
+                questionId = "ROOM_MISTAKE_TEST",
+                questionText = "3 + 5 = ?",
+                textbookSource = "人教版一年级数学",
+                studentWrongAnswer = "9",
+                correctAnswer = "8",
+                explanation = "3 加 5 等于 8",
+                timestamp = now,
+                subject = Subject.MATH,
+                options = listOf("7", "8", "9", "10"),
+                correctOptionIndex = 1,
+                nextReviewAt = now - 1000L
+            )
+            mistakeDao.upsertMistake(sample.toEntity())
+            val all = mistakeDao.getAllMistakes().first()
+            assertEquals(1, all.size)
+            assertEquals("ROOM_MISTAKE_TEST", all.first().questionId)
+
+            val due = mistakeDao.getDueMistakes(now).first()
+            assertEquals(1, due.size)
+
+            mistakeDao.deleteMistakeById("ROOM_MISTAKE_TEST")
+            assertEquals(0, mistakeDao.getMistakeCount())
+        } finally {
+            db.close()
+        }
+
+        val prefsName = "test_prefs_ebbinghaus_${System.nanoTime()}"
+        val manager = ProgressManager(context, prefsName = prefsName)
+        val baseMistake = MistakeItem(
+            questionId = "EBB_1",
+            questionText = "春眠不觉晓的下一句？",
+            textbookSource = "部编版语文",
+            studentWrongAnswer = "花落知多少",
+            correctAnswer = "处处闻啼鸟",
+            explanation = "唐·孟浩然《春晓》",
+            timestamp = System.currentTimeMillis(),
+            subject = Subject.CHINESE,
+            options = listOf("处处闻啼鸟", "夜来风雨声", "花落知多少", "松下问童子"),
+            correctOptionIndex = 0
+        )
+        manager.recordMistake(baseMistake)
+        manager.recordMistake(baseMistake)
+        val recorded = manager.mistakes.value.find { it.questionId == "EBB_1" }!!
+        assertEquals(2, recorded.wrongCount)
+
+        manager.resolveMistake("EBB_1")
+        val resolved = manager.mistakes.value.find { it.questionId == "EBB_1" }!!
+        assertTrue(resolved.isResolved)
+        assertEquals(1, resolved.reviewStage)
+        assertTrue(resolved.nextReviewAt > resolved.timestamp)
+    }
+
+    @Test
+    fun `test MathBlitzGenerator and MatchingDataBank for grades 1 to 6`() {
+        for (grade in 1..6) {
+            repeat(5) {
+                val prob = MathBlitzGenerator.nextProblem(grade)
+                assertTrue(prob.prompt.isNotBlank())
+                assertTrue(prob.answerText.isNotBlank())
+                assertNotNull(prob.answerText.toIntOrNull())
+            }
+            val poetryPairs = MatchingDataBank.getPairs(grade, MatchingMode.POETRY)
+            val vocabPairs = MatchingDataBank.getPairs(grade, MatchingMode.VOCAB)
+            assertEquals(4, poetryPairs.size)
+            assertEquals(4, vocabPairs.size)
+            assertTrue(poetryPairs.all { it.leftText.isNotBlank() && it.rightText.isNotBlank() })
+            assertTrue(vocabPairs.all { it.leftText.isNotBlank() && it.rightText.isNotBlank() })
+        }
+    }
+
+    @Test
+    fun `test AiTutorService local variant generation and targeted diagnosis`() {
+        val service = AiTutorService()
+        val mathMistake = MistakeItem(
+            questionId = "AI_MATH",
+            questionText = "7 × 8 = ?",
+            textbookSource = "乘法口诀",
+            studentWrongAnswer = "54",
+            correctAnswer = "56",
+            explanation = "七八五十六",
+            timestamp = System.currentTimeMillis(),
+            subject = Subject.MATH,
+            wrongCount = 2
+        )
+        val mathVariant = service.generateLocalVariant(mathMistake, seed = 42L)
+        assertEquals(4, mathVariant.options.size)
+        assertTrue(mathVariant.correctOptionIndex in 0..3)
+        assertTrue(mathVariant.hint3DetailedSolution.isNotBlank())
+
+        val chineseVariant = service.generateLocalVariant(mathMistake.copy(subject = Subject.CHINESE), seed = 42L)
+        assertEquals(4, chineseVariant.options.size)
+        assertTrue(chineseVariant.correctOptionIndex in 0..3)
+
+        val englishVariant = service.generateLocalVariant(mathMistake.copy(subject = Subject.ENGLISH), seed = 42L)
+        assertEquals(4, englishVariant.options.size)
+        assertTrue(englishVariant.correctOptionIndex in 0..3)
+
+        val diagnosis = service.getTargetedDiagnosis(mathMistake)
+        assertTrue(diagnosis.contains("2"))
+        assertTrue(diagnosis.contains("54"))
+    }
+
+    @Test
+    fun `test multi profile prefsName isolation and weekly report`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val childA = ProgressManager(context, prefsName = "test_child_a_${System.nanoTime()}")
+        val childB = ProgressManager(context, prefsName = "test_child_b_${System.nanoTime()}")
+
+        val initialBCoins = childB.coins.value
+        childA.addCoins(500)
+        childA.selectGrade(Grade.GRADE_5)
+
+        assertEquals(initialBCoins, childB.coins.value)
+        assertEquals(Grade.GRADE_1, childB.currentGrade.value)
+        assertEquals(Grade.GRADE_5, childA.currentGrade.value)
+
+        val report = childA.generateWeeklyReportText()
+        assertTrue(report.isNotBlank())
+        assertTrue(report.contains("智趣闯关岛"))
     }
 }
 

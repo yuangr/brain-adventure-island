@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
@@ -72,20 +73,25 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.Mascot
+import com.example.model.MascotSpecies
 import com.example.model.MistakeItem
+import com.example.model.PowerUpType
 import com.example.model.Question
 import com.example.model.StageInfo
+import com.example.model.Subject
 import com.example.ui.components.HintDialog
 import com.example.ui.components.MascotWidget
 import com.example.ui.components.RewardDialog
 import com.example.ui.theme.CorrectGreen
 import com.example.ui.theme.CorrectLight
+import com.example.ui.theme.DiamondBlue
 import com.example.ui.theme.JoyYellow
 import com.example.ui.theme.PrimarySun
 import com.example.ui.theme.SecondarySky
 import com.example.ui.theme.WrongLight
 import com.example.ui.theme.WrongRed
 import com.example.util.SoundPlayer
+import com.example.util.TtsHelper
 import kotlinx.coroutines.delay
 
 /**
@@ -108,7 +114,10 @@ fun QuizScreen(
     onExitQuiz: () -> Unit,
     consecutiveStreak: Int = 0,
     onAnswerEvaluated: (Boolean) -> Unit = {},
-    onNextStage: (() -> Unit)? = null
+    onNextStage: (() -> Unit)? = null,
+    ttsHelper: TtsHelper? = null,
+    powerUpCounts: Map<PowerUpType, Int> = emptyMap(),
+    onUsePowerUp: (PowerUpType) -> Boolean = { false }
 ) {
     var currentIndex by remember { mutableIntStateOf(0) }
     val currentQuestion = questions.getOrNull(currentIndex)
@@ -138,6 +147,24 @@ fun QuizScreen(
     var showExitConfirmDialog by remember { mutableStateOf(false) }
     var showRewardDialog by remember { mutableStateOf(false) }
     var earnedStars by remember { mutableIntStateOf(0) }
+    var settledCoins by remember { mutableIntStateOf(0) }
+    var settledExp by remember { mutableIntStateOf(0) }
+
+    // 道具与守护兽技能状态
+    var shieldArmed by remember(currentIndex, retryVersion) { mutableStateOf(false) }
+    var doubleRewardArmed by remember(retryVersion) { mutableStateOf(false) }
+    var shieldNotice by remember(currentIndex, retryVersion) { mutableStateOf<String?>(null) }
+
+    // 妙妙喵英语专长：自动免费解锁第1层提示
+    LaunchedEffect(currentQuestion?.id, mascot.species) {
+        if (currentQuestion != null &&
+            mascot.species == MascotSpecies.KITTY &&
+            stageInfo.subject == Subject.ENGLISH &&
+            (questionHintLevels[currentQuestion.id] ?: 0) == 0
+        ) {
+            questionHintLevels[currentQuestion.id] = 1
+        }
+    }
 
     val currentHintCount = currentQuestion?.let { questionHintLevels[it.id] ?: 0 } ?: 0
 
@@ -244,12 +271,10 @@ fun QuizScreen(
 
     // 关卡通关奖励结算弹窗
     if (showRewardDialog) {
-        val dialogCoins = if (earnedStars > 0) 80 + earnedStars * 20 else 0
-        val dialogExp = if (earnedStars > 0) 40 + earnedStars * 15 else 10
         RewardDialog(
             stars = earnedStars,
-            coinsEarned = dialogCoins,
-            expEarned = dialogExp,
+            coinsEarned = settledCoins,
+            expEarned = settledExp,
             onOpenChest = {
                 soundPlayer.playChestOpen()
                 onOpenBonusChest()
@@ -523,7 +548,6 @@ fun QuizScreen(
                         Button(
                             onClick = {
                                 if (currentQuestion == null) return@Button
-                                isAnswerSubmitted = true
 
                                 val isRight = if (isMultiple) {
                                     currentQuestion.isAnswerCorrect(selectedMultipleIndices)
@@ -532,6 +556,15 @@ fun QuizScreen(
                                     sel == currentQuestion.correctOptionIndex
                                 }
 
+                                if (!isRight && shieldArmed) {
+                                    shieldArmed = false
+                                    shieldNotice = "🛡️ 学霸护盾生效！已抵消本次错误并保住连胜，请再思考一次！"
+                                    soundPlayer.playHint()
+                                    return@Button
+                                }
+
+                                isAnswerSubmitted = true
+                                shieldNotice = null
                                 onAnswerEvaluated(isRight)
                                 questionResults[currentIndex] = isRight
 
@@ -616,9 +649,16 @@ fun QuizScreen(
                                     if (earnedStars > 0) {
                                         soundPlayer.playVictory()
                                     }
-                                    val coins = if (earnedStars > 0) 80 + earnedStars * 20 else 0
-                                    val exp = if (earnedStars > 0) 40 + earnedStars * 15 else 10
-                                    onSaveResult(earnedStars, coins, exp)
+                                    val rawCoins = if (earnedStars > 0) 80 + earnedStars * 20 else 0
+                                    val rawExp = if (earnedStars > 0) 40 + earnedStars * 15 else 10
+                                    val coinMultiplier = (if (mascot.species == MascotSpecies.FAWN && stageInfo.subject == Subject.MATH) 1.2f else 1f) *
+                                        (if (doubleRewardArmed) 2f else 1f)
+                                    val expMultiplier = (if (mascot.species == MascotSpecies.RABBIT && stageInfo.subject == Subject.CHINESE) 1.2f else 1f) *
+                                        (if (mascot.moodScore >= 80) 1.1f else 1f) *
+                                        (if (doubleRewardArmed) 2f else 1f)
+                                    settledCoins = (rawCoins * coinMultiplier).toInt()
+                                    settledExp = (rawExp * expMultiplier).toInt()
+                                    onSaveResult(earnedStars, settledCoins, settledExp)
                                     showRewardDialog = true
                                 }
                             },
@@ -750,6 +790,29 @@ fun QuizScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            // 萌宠学科专长提示条
+            if (mascot.species.perkSubject == stageInfo.subject || mascot.moodScore >= 80) {
+                val perkText = buildString {
+                    if (mascot.species.perkSubject == stageInfo.subject) {
+                        append("🐾 ${mascot.species.mascotName}专长激活：${mascot.species.perkDescription}")
+                    }
+                    if (mascot.moodScore >= 80) {
+                        if (isNotEmpty()) append(" · ")
+                        append("😊 心情极佳(经验+10%)")
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFE8F5E9))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(text = perkText, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CorrectGreen)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
             // 萌宠伴读互动气泡
             MascotWidget(
                 mascot = mascot,
@@ -784,8 +847,35 @@ fun QuizScreen(
                             text = "【${currentQuestion.title}】",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = PrimarySun
+                            color = PrimarySun,
+                            modifier = Modifier.weight(1f)
                         )
+                        if (ttsHelper != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(SecondarySky.copy(alpha = 0.14f))
+                                    .clickable {
+                                        ttsHelper.speak(
+                                            currentQuestion.questionText,
+                                            isEnglish = currentQuestion.subject == Subject.ENGLISH
+                                        )
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = "朗读题目",
+                                        tint = SecondarySky,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(text = "朗读", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SecondarySky)
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
                         if (isMultiple) {
                             Text(
                                 text = "多选：选出所有符合项",
@@ -828,7 +918,70 @@ fun QuizScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 钻石辅助道具快捷栏
+            if (!isAnswerSubmitted && powerUpCounts.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PowerUpType.entries.forEach { pType ->
+                        val count = powerUpCounts[pType] ?: 0
+                        val alreadyArmed = (pType == PowerUpType.SHIELD && shieldArmed) ||
+                            (pType == PowerUpType.DOUBLE_REWARD && doubleRewardArmed)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (alreadyArmed) Color(0xFFE8F5E9)
+                                    else if (count > 0) Color(0xFFE1F5FE)
+                                    else Color(0xFFF5F5F5)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (alreadyArmed) CorrectGreen else if (count > 0) DiamondBlue.copy(alpha = 0.5f) else Color(0xFFE0E0E0),
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable(enabled = count > 0 && !alreadyArmed) {
+                                    if (onUsePowerUp(pType)) {
+                                        when (pType) {
+                                            PowerUpType.TIME_EXTEND -> remainingSeconds += 15
+                                            PowerUpType.SHIELD -> shieldArmed = true
+                                            PowerUpType.DOUBLE_REWARD -> doubleRewardArmed = true
+                                        }
+                                        soundPlayer.playHint()
+                                    }
+                                }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (alreadyArmed) "${pType.iconEmoji} 已激活" else "${pType.iconEmoji} ${pType.displayName.take(2)} ($count)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (alreadyArmed) CorrectGreen else if (count > 0) Color(0xFF0277BD) else Color.Gray
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            if (shieldNotice != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFFFF8E1))
+                        .border(1.dp, JoyYellow, RoundedCornerShape(10.dp))
+                        .padding(8.dp)
+                ) {
+                    Text(text = shieldNotice!!, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE65100))
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
 
             // 多选提示辅导字
             if (isMultiple) {

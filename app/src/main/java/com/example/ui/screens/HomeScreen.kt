@@ -49,6 +49,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import com.example.model.AchievementBadge
+import com.example.model.ChildProfile
 import com.example.model.DailyChallengeTask
 import com.example.model.Grade
 import com.example.model.Mascot
@@ -81,7 +82,14 @@ fun HomeScreen(
     maxStreak: Int = 0,
     onViewAllBadges: () -> Unit = {},
     dailyTask: DailyChallengeTask? = null,
-    onStartDailyChallenge: () -> Unit = {}
+    onStartDailyChallenge: () -> Unit = {},
+    onStartMathBlitz: () -> Unit = {},
+    onStartMatchingGame: () -> Unit = {},
+    mathBlitzBestScore: Int = 0,
+    dueMistakesCount: Int = 0,
+    onNavigateToMistakes: () -> Unit = {},
+    activeProfile: ChildProfile? = null,
+    onOpenParentCenter: () -> Unit = {}
 ) {
     var showGradeDialog by remember { mutableStateOf(false) }
     var selectedInspectBadge by remember { mutableStateOf<AchievementBadge?>(null) }
@@ -124,9 +132,51 @@ fun HomeScreen(
             // Mascot Companion Hero Card
             MascotWidget(
                 mascot = mascot,
-                speechText = if (!hasCheckedInToday) "主人主人！今天还没签到呢，快去领每日好礼，连续签到7天送终极限定状元冠！" else "答题遇到困难别慌！点击右上角💡智慧锦囊，聪聪可以给你提供3步渐进式提示与详细解析哦！",
+                speechText = if (!hasCheckedInToday) "主人主人！今天还没签到呢，快去领每日好礼，连续签到7天送终极限定状元冠！" else "我的专长是【${mascot.species.perkDescription}】，快带我一起闯关吧！",
                 onMascotClick = onNavigateToPet
             )
+
+            if (activeProfile != null || dueMistakesCount > 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (activeProfile != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFF3E5F5))
+                                .clickable { onOpenParentCenter() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "${activeProfile.avatarEmoji} ${activeProfile.name} · 家长中心",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF6A1B9A)
+                            )
+                        }
+                    }
+                    if (dueMistakesCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFFFEBEE))
+                                .clickable { onNavigateToMistakes() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "⏰ $dueMistakesCount 题到期复习 ❯",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFC62828)
+                            )
+                        }
+                    }
+                }
+            }
 
             if (!hasCheckedInToday) {
                 Spacer(modifier = Modifier.height(4.dp))
@@ -295,6 +345,53 @@ fun HomeScreen(
                 }
                 Spacer(modifier = Modifier.height(10.dp))
             }
+
+            // Fun Training Camp: Math Blitz & Matching Game
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE3F2FD)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, SecondarySky.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onStartMathBlitz() }
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(text = "⚡ 口算闪电战", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0277BD))
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (mathBlitzBestScore > 0) "最高 $mathBlitzBestScore 分 · 60秒挑战" else "60秒大键盘速算挑战",
+                            fontSize = 10.sp,
+                            color = Color(0xFF01579B)
+                        )
+                    }
+                }
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF3E5F5)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCE93D8)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onStartMatchingGame() }
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(text = "🔗 诗词单词连线", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF6A1B9A))
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "古诗名句 & 英语词汇配对",
+                            fontSize = 10.sp,
+                            color = Color(0xFF4A148C)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Subject Selector Tabs
             Row(

@@ -1,9 +1,66 @@
 package com.example.model
 
-enum class MascotSpecies(val mascotName: String, val title: String, val avatarEmoji: String, val specialty: String) {
-    RABBIT("聪聪兔", "语文大状元", "🐰", "擅长古诗词背诵与成语运用"),
-    FAWN("闪电鹿", "数学神算手", "🦌", "擅长快速心算与空间几何"),
-    KITTY("妙妙喵", "英语小探险家", "🐱", "擅长日常口语交流与单词联想")
+enum class CurrencyType {
+    COINS,
+    DIAMONDS
+}
+
+enum class PowerUpType(
+    val id: String,
+    val displayName: String,
+    val iconEmoji: String,
+    val diamondPrice: Int,
+    val description: String
+) {
+    TIME_EXTEND("powerup_time", "加时沙漏", "⏳", 3, "当前题目倒计时立即 +15 秒"),
+    SHIELD("powerup_shield", "学霸护盾", "🛡️", 5, "抵消一次答错惩罚，保住连胜并可重选"),
+    DOUBLE_REWARD("powerup_double", "双倍奖励卡", "✨", 4, "本关通关金币与萌宠经验翻倍")
+}
+
+data class ChildProfile(
+    val id: String,
+    val name: String,
+    val avatarEmoji: String,
+    val gradeNumber: Int
+)
+
+data class ParentSettings(
+    val eyeCareMinutes: Int = 20,
+    val dailyLimitMinutes: Int = 60
+)
+
+enum class MascotSpecies(
+    val mascotName: String,
+    val title: String,
+    val avatarEmoji: String,
+    val specialty: String,
+    val perkSubject: Subject,
+    val perkDescription: String
+) {
+    RABBIT(
+        "聪聪兔",
+        "语文大状元",
+        "🐰",
+        "擅长古诗词背诵与成语运用",
+        Subject.CHINESE,
+        "语文闯关经验 +20%"
+    ),
+    FAWN(
+        "闪电鹿",
+        "数学神算手",
+        "🦌",
+        "擅长快速心算与空间几何",
+        Subject.MATH,
+        "数学闯关金币 +20%"
+    ),
+    KITTY(
+        "妙妙喵",
+        "英语小探险家",
+        "🐱",
+        "擅长日常口语交流与单词联想",
+        Subject.ENGLISH,
+        "英语闯关自动免费开启第1层锦囊"
+    )
 }
 
 data class Mascot(
@@ -35,7 +92,8 @@ data class PetShopItem(
     val description: String,
     val isOwned: Boolean = false,
     val isRare: Boolean = false,
-    val exclusiveTag: String? = null
+    val exclusiveTag: String? = null,
+    val currencyType: CurrencyType = CurrencyType.COINS
 )
 
 data class StageInfo(
@@ -99,5 +157,8 @@ data class MistakeItem(
     val options: List<String> = emptyList(),
     val correctOptionIndex: Int = 0,
     val isMultipleChoice: Boolean = false,
-    val correctOptionIndices: List<Int> = listOf(correctOptionIndex)
+    val correctOptionIndices: List<Int> = listOf(correctOptionIndex),
+    val wrongCount: Int = 1,
+    val reviewStage: Int = 0, // 0=新错题, 1=1天后, 2=3天后, 3=7天后, 4=彻底掌握
+    val nextReviewAt: Long = timestamp
 )

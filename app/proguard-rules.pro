@@ -16,6 +16,18 @@
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Preserve reflection access to BuildConfig (used by AiTutorService for optional GEMINI_API_KEY)
+-keep class com.example.BuildConfig { *; }
+
+# Keep domain models & Room entities/DAOs
+-keepattributes *Annotation*,Signature
+-keep class com.example.model.** { *; }
+-keep class com.example.data.db.** { *; }
+
+# OkHttp / Okio R8 compatibility
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lightbulb
@@ -71,6 +72,7 @@ import com.example.ui.components.MascotWidget
 import com.example.ui.theme.PrimarySun
 import com.example.ui.theme.SecondarySky
 import com.example.util.SoundPlayer
+import com.example.util.TtsHelper
 
 @Composable
 fun DailyChallengeScreen(
@@ -79,7 +81,8 @@ fun DailyChallengeScreen(
     soundPlayer: SoundPlayer,
     onCompleteChallenge: (score: Int, correctCount: Int) -> DailyChallengeRewardResult,
     onNavigateToPet: () -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    ttsHelper: TtsHelper? = null
 ) {
     val questions = dailyTask.questions
     var currentIndex by remember { mutableIntStateOf(0) }
@@ -402,16 +405,35 @@ fun DailyChallengeScreen(
                                 }
                             }
 
-                            // Progressive Hint Button (Up to 3 levels)
-                            TextButton(
-                                onClick = {
-                                    if (hintLevel < 3) {
-                                        hintLevel++
-                                        soundPlayer.playHint()
+                            // Progressive Hint Button & TTS Read Button
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (ttsHelper != null) {
+                                    IconButton(
+                                        onClick = {
+                                            ttsHelper.speak(
+                                                currentQuestion.questionText,
+                                                isEnglish = currentQuestion.subject == Subject.ENGLISH
+                                            )
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                            contentDescription = "朗读",
+                                            tint = SecondarySky,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
-                                },
-                                modifier = Modifier.testTag("daily_challenge_hint_button")
-                            ) {
+                                }
+                                TextButton(
+                                    onClick = {
+                                        if (hintLevel < 3) {
+                                            hintLevel++
+                                            soundPlayer.playHint()
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("daily_challenge_hint_button")
+                                ) {
                                 Icon(
                                     imageVector = Icons.Default.Lightbulb,
                                     contentDescription = "提示",
