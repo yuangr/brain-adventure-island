@@ -55,6 +55,36 @@ import com.example.ui.theme.CorrectGreen
 import com.example.ui.theme.PrimarySun
 import com.example.ui.theme.SecondarySky
 import com.example.ui.theme.WrongRed
+import kotlin.random.Random
+
+data class ParentGateChallenge(
+    val expression: String,
+    val answer: Int
+)
+
+object ParentGateGenerator {
+    fun nextChallenge(rng: Random = Random): ParentGateChallenge {
+        return when (rng.nextInt(3)) {
+            0 -> {
+                val a = rng.nextInt(12, 30)
+                val b = rng.nextInt(4, 10)
+                ParentGateChallenge("$a × $b", a * b)
+            }
+            1 -> {
+                val a = rng.nextInt(6, 13)
+                val b = rng.nextInt(6, 10)
+                val c = rng.nextInt(11, 30)
+                ParentGateChallenge("$a × $b + $c", a * b + c)
+            }
+            else -> {
+                val a = rng.nextInt(7, 14)
+                val b = rng.nextInt(6, 10)
+                val c = rng.nextInt(11, 29)
+                ParentGateChallenge("$a × $b - $c", a * b - c)
+            }
+        }
+    }
+}
 
 @Composable
 fun ParentCenterDialog(
@@ -66,12 +96,14 @@ fun ParentCenterDialog(
     onCreateProfile: (name: String, avatarEmoji: String, gradeNumber: Int) -> Unit,
     onUpdateParentSettings: (ParentSettings) -> Unit,
     onDismiss: () -> Unit,
+    aiConfigSummary: String? = null,
     onOpenAiConfig: (() -> Unit)? = null,
     onExportBackup: (() -> String)? = null,
     onImportBackup: ((String) -> Result<Int>)? = null
 ) {
     val context = LocalContext.current
     var isVerified by remember { mutableStateOf(false) }
+    var gateChallenge by remember { mutableStateOf(ParentGateGenerator.nextChallenge()) }
     var gateInput by remember { mutableStateOf("") }
     var gateError by remember { mutableStateOf(false) }
 
@@ -130,12 +162,29 @@ fun ParentCenterDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "请计算：13 × 6 = ？",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = PrimarySun
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "请计算：${gateChallenge.expression} = ？",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PrimarySun
+                                )
+                                Text(
+                                    text = "🔄 换一题",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SecondarySky,
+                                    modifier = Modifier.clickable {
+                                        gateChallenge = ParentGateGenerator.nextChallenge()
+                                        gateInput = ""
+                                        gateError = false
+                                    }
+                                )
+                            }
                             Spacer(modifier = Modifier.height(10.dp))
                             OutlinedTextField(
                                 value = gateInput,
@@ -149,12 +198,12 @@ fun ParentCenterDialog(
                             )
                             if (gateError) {
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(text = "答案不对哦，请家长重新核对（13×6=78）", fontSize = 11.sp, color = WrongRed)
+                                Text(text = "答案不对哦，请家长重新核对后再试", fontSize = 11.sp, color = WrongRed)
                             }
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(
                                 onClick = {
-                                    if (gateInput.trim() == "78") {
+                                    if (gateInput.trim().toIntOrNull() == gateChallenge.answer) {
                                         isVerified = true
                                     } else {
                                         gateError = true
@@ -351,7 +400,19 @@ fun ParentCenterDialog(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("🤖 配置 AI 接口 / API Key / 模型列表", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            ) {
+                                Text("🤖 配置 AI 接口 / API Key / 模型列表", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                if (!aiConfigSummary.isNullOrBlank()) {
+                                    Text(
+                                        text = aiConfigSummary,
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
 

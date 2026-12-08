@@ -207,6 +207,12 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
     }
 
     if (showParentCenterDialog) {
+        val aiSummary = if (aiConfig.isConfigured) {
+            val presetName = AiProviderPreset.fromId(aiConfig.presetId).displayName
+            "已配置：$presetName · ${aiConfig.model.ifBlank { "默认模型" }}"
+        } else {
+            "未配置 API Key · 当前使用本地离线变式题库"
+        }
         ParentCenterDialog(
             profiles = profiles,
             activeProfile = activeProfile,
@@ -216,6 +222,7 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
             onCreateProfile = { name, emoji, gradeNum -> mainViewModel.createProfile(name, emoji, gradeNum) },
             onUpdateParentSettings = { updated -> mainViewModel.updateParentSettings(updated) },
             onDismiss = { showParentCenterDialog = false },
+            aiConfigSummary = aiSummary,
             onOpenAiConfig = { showAiConfigDialog = true },
             onExportBackup = { mainViewModel.exportAllBackupJson() },
             onImportBackup = { raw -> mainViewModel.importAllBackupJson(raw) }
@@ -224,12 +231,6 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
 
     // Audio & Game Settings Dialog
     if (showSettingsDialog) {
-        val aiSummary = if (aiConfig.isConfigured) {
-            val presetName = AiProviderPreset.fromId(aiConfig.presetId).displayName
-            "已配置：$presetName · ${aiConfig.model.ifBlank { "默认模型" }}"
-        } else {
-            "未配置 API Key · 当前使用本地离线变式题库"
-        }
         com.example.ui.components.SettingsDialog(
             currentSettings = audioSettings,
             soundPlayer = soundPlayer,
@@ -240,9 +241,7 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
             onOpenParentCenter = {
                 showSettingsDialog = false
                 showParentCenterDialog = true
-            },
-            aiConfigSummary = aiSummary,
-            onOpenAiConfig = { showAiConfigDialog = true }
+            }
         )
     }
 

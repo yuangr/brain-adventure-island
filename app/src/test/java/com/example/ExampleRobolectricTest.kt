@@ -18,6 +18,7 @@ import com.example.model.MascotSpecies
 import com.example.model.MistakeItem
 import com.example.model.PowerUpType
 import com.example.model.Subject
+import com.example.ui.components.ParentGateGenerator
 import com.example.ui.screens.MatchingDataBank
 import com.example.ui.screens.MatchingMode
 import com.example.ui.screens.MathBlitzGenerator
@@ -883,6 +884,28 @@ class ExampleRobolectricTest {
         assertEquals("小测试宝宝", vmRestored.activeProfile.value.name)
         assertEquals(Grade.GRADE_3, vmRestored.progressManager.value.currentGrade.value)
         assertTrue(vmRestored.progressManager.value.coins.value >= 777)
+    }
+
+    @Test
+    fun `test ParentGateGenerator produces dynamic valid arithmetic challenges`() {
+        val rng = kotlin.random.Random(12345L)
+        val challenges = (1..30).map { ParentGateGenerator.nextChallenge(rng) }
+        assertTrue(challenges.map { it.expression }.distinct().size >= 10)
+        challenges.forEach { c ->
+            assertTrue(c.expression.isNotBlank())
+            assertTrue(c.answer > 0)
+            val tokens = c.expression.split(" ")
+            val computed = when (tokens.size) {
+                3 -> tokens[0].toInt() * tokens[2].toInt()
+                5 -> {
+                    val prod = tokens[0].toInt() * tokens[2].toInt()
+                    val third = tokens[4].toInt()
+                    if (tokens[3] == "+") prod + third else prod - third
+                }
+                else -> error("Unexpected expression format: ${c.expression}")
+            }
+            assertEquals(computed, c.answer)
+        }
     }
 }
 
