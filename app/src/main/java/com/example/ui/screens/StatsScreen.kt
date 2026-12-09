@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -62,12 +63,17 @@ fun StatsScreen(
         progressManager.getLearningStats(selectedGrade)
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-            .testTag("stats_screen")
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 920.dp)
+                .padding(16.dp)
+                .testTag("stats_screen")
+        ) {
         item {
             // Header
             Row(
@@ -383,6 +389,7 @@ fun StatsScreen(
 
             Spacer(modifier = Modifier.height(30.dp))
         }
+    }
     }
 }
 

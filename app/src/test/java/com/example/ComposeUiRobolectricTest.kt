@@ -14,8 +14,11 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AiTutorService
 import com.example.data.QuestionRepository
+import com.example.model.AchievementBadge
+import com.example.model.AchievementCategory
 import com.example.model.AiConfig
 import com.example.model.AiVisionMode
+import com.example.model.BadgeTier
 import com.example.model.ChildProfile
 import com.example.model.Mascot
 import com.example.model.ParentSettings
@@ -26,6 +29,7 @@ import com.example.ui.components.ApiKeyGuidePanel
 import com.example.ui.components.BeginnerComboPreset
 import com.example.ui.components.ParentCenterPanel
 import com.example.ui.components.PhotoCropPanel
+import com.example.ui.screens.BadgeScreen
 import com.example.ui.screens.QuizScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.util.SoundPlayer
@@ -260,5 +264,54 @@ class ComposeUiRobolectricTest {
         assertEquals("deepseek", chosenCombo?.primaryPreset?.id)
         assertEquals(AiVisionMode.DEDICATED_PROVIDER, chosenCombo?.visionMode)
         assertEquals("zhipu", chosenCombo?.visionPreset?.id)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w1024dp-h768dp")
+    fun `Tablet layout splits QuizScreen with side Scratchpad and lays out BadgeScreen in 2 columns`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val soundPlayer = SoundPlayer(context)
+        val stage = StageInfo(1, Subject.MATH, 1, "第1关：口算乐园", "描述", isUnlocked = true, stars = 0)
+        val questions = QuestionRepository.getQuestions(1, Subject.MATH, 1).take(2)
+        val mascot = Mascot()
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                QuizScreen(
+                    stage = stage,
+                    questions = questions,
+                    mascot = mascot,
+                    soundPlayer = soundPlayer,
+                    onUseHintProgress = {},
+                    onStageComplete = { _, _, _ -> },
+                    onExit = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("btn_toggle_scratchpad").performClick()
+        composeRule.onNodeWithTag("quiz_tablet_scratchpad_split").assertIsDisplayed()
+        composeRule.onNodeWithTag("scratchpad_side_pane").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_close_scratchpad").performClick()
+        soundPlayer.release()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w1024dp-h768dp")
+    fun `Tablet layout displays BadgeScreen cards in 2-column rows`() {
+        val sampleBadges = listOf(
+            AchievementBadge("b1", "初出茅庐", "完成第1关", "🌱", BadgeTier.BRONZE, AchievementCategory.STAGE, 1, 1, 50, 1, isUnlocked = true),
+            AchievementBadge("b2", "神算小将", "连对5题", "⚡", BadgeTier.SILVER, AchievementCategory.STREAK, 5, 5, 100, 2, isUnlocked = true)
+        )
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                BadgeScreen(badges = sampleBadges, maxStreak = 5)
+            }
+        }
+
+        composeRule.onNodeWithTag("badge_tablet_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("badge_card_b1").assertIsDisplayed()
+        composeRule.onNodeWithTag("badge_card_b2").assertIsDisplayed()
     }
 }

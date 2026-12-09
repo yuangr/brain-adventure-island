@@ -8,8 +8,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -22,6 +27,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,8 +46,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -512,160 +523,233 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
         }
     }
 
+    val isTabletLayout = LocalConfiguration.current.screenWidthDp >= 600
+
+    val renderTabContent: @Composable () -> Unit = {
+        when (activeTab) {
+            MainTab.HOME -> {
+                val stages = remember(currentGrade, currentSubject, progressVersion) {
+                    QuestionRepository.getStagesForGradeAndSubject(currentGrade.gradeNumber, currentSubject).map {
+                        it.copy(
+                            isUnlocked = progressManager.isStageUnlocked(it.grade, it.subject, it.levelNumber),
+                            stars = progressManager.getStageStars(it.grade, it.subject, it.levelNumber)
+                        )
+                    }
+                }
+
+                HomeScreen(
+                    currentGrade = currentGrade,
+                    currentSubject = currentSubject,
+                    stages = stages,
+                    mascot = mascot,
+                    coins = coins,
+                    diamonds = diamonds,
+                    onSelectGrade = { progressManager.selectGrade(it) },
+                    onSelectSubject = { progressManager.selectSubject(it) },
+                    onStartStage = { activeQuizStage = it },
+                    onNavigateToPet = { activeTab = MainTab.PET },
+                    onNavigateToStats = { activeTab = MainTab.STATS },
+                    hasCheckedInToday = checkInState.hasCheckedInToday,
+                    onOpenCheckIn = { showCheckInDialog = true },
+                    onOpenSettings = { showSettingsDialog = true },
+                    badges = badges,
+                    maxStreak = maxStreak,
+                    onViewAllBadges = { activeTab = MainTab.BADGES },
+                    dailyTask = dailyChallengeTask,
+                    onStartDailyChallenge = { isDailyChallengeActive = true },
+                    onStartMathBlitz = { isMathBlitzActive = true },
+                    onStartMatchingGame = { isMatchingGameActive = true },
+                    mathBlitzBestScore = mathBlitzBestScore,
+                    dueMistakesCount = progressManager.getDueMistakesCount(),
+                    onNavigateToMistakes = { activeTab = MainTab.MISTAKES },
+                    activeProfile = activeProfile,
+                    onOpenParentCenter = { showParentCenterDialog = true },
+                    onStartUnlimitedPractice = {
+                        unlimitedQuestions = DynamicQuestionEngine.generateUnlimitedPracticeSet(
+                            currentGrade.gradeNumber,
+                            currentSubject,
+                            count = 5
+                        )
+                        unlimitedRoundKey += 1
+                        isUnlimitedPracticeActive = true
+                    },
+                    onStartInteractiveTraining = {
+                        isInteractiveTrainingActive = true
+                    },
+                    onRefreshAiDailyChallenge = if (aiConfig.isConfigured) {
+                        {
+                            if (!isRefreshingAiDaily) {
+                                isRefreshingAiDaily = true
+                                scope.launch {
+                                    val res = mainViewModel.loadOrGenerateAiDailyChallenge(forceRefresh = true)
+                                    isRefreshingAiDaily = false
+                                    val tip = res.getOrElse { it.message ?: "生成失败，已保留本地题库" }
+                                    Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    } else null,
+                    isRefreshingAiDaily = isRefreshingAiDaily
+                )
+            }
+            MainTab.STATS -> {
+                StatsScreen(
+                    progressManager = progressManager,
+                    mascot = mascot
+                )
+            }
+            MainTab.PET -> {
+                PetScreen(
+                    mascot = mascot,
+                    coins = coins,
+                    shopItems = shopItems,
+                    onSwitchSpecies = { progressManager.switchMascot(it) },
+                    onEquipItem = { progressManager.equipItem(it) },
+                    onBuyItem = { progressManager.buyShopItem(it) },
+                    diamonds = diamonds,
+                    powerUpCounts = powerUpCounts,
+                    onFeedMascot = { progressManager.feedMascot() },
+                    onPetMascot = { progressManager.petMascot() },
+                    onBuyPowerUp = { progressManager.buyPowerUp(it) },
+                    onOpenBlindBox = { progressManager.openDiamondBlindBox() }
+                )
+            }
+            MainTab.BADGES -> {
+                BadgeScreen(
+                    badges = badges,
+                    maxStreak = maxStreak
+                )
+            }
+            MainTab.MISTAKES -> {
+                MistakesScreen(
+                    mistakes = mistakes,
+                    soundPlayer = soundPlayer,
+                    aiTutorService = mainViewModel.aiTutorService,
+                    ttsHelper = ttsHelper,
+                    onResolveMistake = {
+                        progressManager.resolveMistake(it)
+                        progressManager.updateBadgeProgress("review_mistake", 1)
+                    },
+                    onPracticeSuccessReward = {
+                        progressManager.addCoins(20)
+                        progressManager.addMascotExp(15)
+                    },
+                    onRecordNewMistake = { newItem ->
+                        progressManager.recordMistake(newItem)
+                    }
+                )
+            }
+        }
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
-            NavigationBar(
-                containerColor = Color.White,
-                tonalElevation = 6.dp,
-                modifier = Modifier.testTag("bottom_nav_bar")
-            ) {
-                MainTab.entries.forEach { tab ->
-                    val isSelected = activeTab == tab
-                    NavigationBarItem(
-                        selected = isSelected,
-                        onClick = { activeTab = tab },
-                        icon = {
-                            Text(
-                                text = tab.iconEmoji,
-                                fontSize = if (isSelected) 22.sp else 18.sp
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = tab.title,
-                                fontSize = 11.sp,
-                                color = if (isSelected) PrimarySun else Color.Gray
-                            )
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = PrimarySun.copy(alpha = 0.15f)
-                        ),
-                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                    )
+            if (!isTabletLayout) {
+                NavigationBar(
+                    containerColor = Color.White,
+                    tonalElevation = 6.dp,
+                    modifier = Modifier.testTag("bottom_nav_bar")
+                ) {
+                    MainTab.entries.forEach { tab ->
+                        val isSelected = activeTab == tab
+                        NavigationBarItem(
+                            selected = isSelected,
+                            onClick = { activeTab = tab },
+                            icon = {
+                                Text(
+                                    text = tab.iconEmoji,
+                                    fontSize = if (isSelected) 22.sp else 18.sp
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = tab.title,
+                                    fontSize = 11.sp,
+                                    color = if (isSelected) PrimarySun else Color.Gray
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                indicatorColor = PrimarySun.copy(alpha = 0.15f)
+                            ),
+                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                        )
+                    }
                 }
             }
         }
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            when (activeTab) {
-                MainTab.HOME -> {
-                    val stages = remember(currentGrade, currentSubject, progressVersion) {
-                        QuestionRepository.getStagesForGradeAndSubject(currentGrade.gradeNumber, currentSubject).map {
-                            it.copy(
-                                isUnlocked = progressManager.isStageUnlocked(it.grade, it.subject, it.levelNumber),
-                                stars = progressManager.getStageStars(it.grade, it.subject, it.levelNumber)
+        if (isTabletLayout) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                NavigationRail(
+                    containerColor = Color.White,
+                    header = {
+                        Column(
+                            modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
+                        ) {
+                            Text("🏝️", fontSize = 24.sp)
+                            Text(
+                                text = "冒险岛",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimarySun,
+                                textAlign = TextAlign.Center
                             )
                         }
+                    },
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .testTag("tablet_nav_rail")
+                ) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    MainTab.entries.forEach { tab ->
+                        val isSelected = activeTab == tab
+                        NavigationRailItem(
+                            selected = isSelected,
+                            onClick = { activeTab = tab },
+                            icon = {
+                                Text(
+                                    text = tab.iconEmoji,
+                                    fontSize = if (isSelected) 22.sp else 19.sp
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = tab.title,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) PrimarySun else Color.Gray
+                                )
+                            },
+                            colors = NavigationRailItemDefaults.colors(
+                                indicatorColor = PrimarySun.copy(alpha = 0.16f)
+                            ),
+                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                        )
                     }
-
-                    HomeScreen(
-                        currentGrade = currentGrade,
-                        currentSubject = currentSubject,
-                        stages = stages,
-                        mascot = mascot,
-                        coins = coins,
-                        diamonds = diamonds,
-                        onSelectGrade = { progressManager.selectGrade(it) },
-                        onSelectSubject = { progressManager.selectSubject(it) },
-                        onStartStage = { activeQuizStage = it },
-                        onNavigateToPet = { activeTab = MainTab.PET },
-                        onNavigateToStats = { activeTab = MainTab.STATS },
-                        hasCheckedInToday = checkInState.hasCheckedInToday,
-                        onOpenCheckIn = { showCheckInDialog = true },
-                        onOpenSettings = { showSettingsDialog = true },
-                        badges = badges,
-                        maxStreak = maxStreak,
-                        onViewAllBadges = { activeTab = MainTab.BADGES },
-                        dailyTask = dailyChallengeTask,
-                        onStartDailyChallenge = { isDailyChallengeActive = true },
-                        onStartMathBlitz = { isMathBlitzActive = true },
-                        onStartMatchingGame = { isMatchingGameActive = true },
-                        mathBlitzBestScore = mathBlitzBestScore,
-                        dueMistakesCount = progressManager.getDueMistakesCount(),
-                        onNavigateToMistakes = { activeTab = MainTab.MISTAKES },
-                        activeProfile = activeProfile,
-                        onOpenParentCenter = { showParentCenterDialog = true },
-                        onStartUnlimitedPractice = {
-                            unlimitedQuestions = DynamicQuestionEngine.generateUnlimitedPracticeSet(
-                                currentGrade.gradeNumber,
-                                currentSubject,
-                                count = 5
-                            )
-                            unlimitedRoundKey += 1
-                            isUnlimitedPracticeActive = true
-                        },
-                        onStartInteractiveTraining = {
-                            isInteractiveTrainingActive = true
-                        },
-                        onRefreshAiDailyChallenge = if (aiConfig.isConfigured) {
-                            {
-                                if (!isRefreshingAiDaily) {
-                                    isRefreshingAiDaily = true
-                                    scope.launch {
-                                        val res = mainViewModel.loadOrGenerateAiDailyChallenge(forceRefresh = true)
-                                        isRefreshingAiDaily = false
-                                        val tip = res.getOrElse { it.message ?: "生成失败，已保留本地题库" }
-                                        Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        } else null,
-                        isRefreshingAiDaily = isRefreshingAiDaily
-                    )
                 }
-                MainTab.STATS -> {
-                    StatsScreen(
-                        progressManager = progressManager,
-                        mascot = mascot
-                    )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                ) {
+                    renderTabContent()
                 }
-                MainTab.PET -> {
-                    PetScreen(
-                        mascot = mascot,
-                        coins = coins,
-                        shopItems = shopItems,
-                        onSwitchSpecies = { progressManager.switchMascot(it) },
-                        onEquipItem = { progressManager.equipItem(it) },
-                        onBuyItem = { progressManager.buyShopItem(it) },
-                        diamonds = diamonds,
-                        powerUpCounts = powerUpCounts,
-                        onFeedMascot = { progressManager.feedMascot() },
-                        onPetMascot = { progressManager.petMascot() },
-                        onBuyPowerUp = { progressManager.buyPowerUp(it) },
-                        onOpenBlindBox = { progressManager.openDiamondBlindBox() }
-                    )
-                }
-                MainTab.BADGES -> {
-                    BadgeScreen(
-                        badges = badges,
-                        maxStreak = maxStreak
-                    )
-                }
-                MainTab.MISTAKES -> {
-                    MistakesScreen(
-                        mistakes = mistakes,
-                        soundPlayer = soundPlayer,
-                        aiTutorService = mainViewModel.aiTutorService,
-                        ttsHelper = ttsHelper,
-                        onResolveMistake = {
-                            progressManager.resolveMistake(it)
-                            progressManager.updateBadgeProgress("review_mistake", 1)
-                        },
-                        onPracticeSuccessReward = {
-                            progressManager.addCoins(20)
-                            progressManager.addMascotExp(15)
-                        },
-                        onRecordNewMistake = { newItem ->
-                            progressManager.recordMistake(newItem)
-                        }
-                    )
-                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                renderTabContent()
             }
         }
     }

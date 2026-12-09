@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -69,12 +70,17 @@ fun PetScreen(
     onOpenBlindBox: () -> String? = { null }
 ) {
     var interactionFeedback by remember { mutableStateOf<String?>(null) }
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-            .testTag("pet_screen")
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 920.dp)
+                .padding(16.dp)
+                .testTag("pet_screen")
+        ) {
         item {
             // Screen Title
             Text(
@@ -456,5 +462,6 @@ fun PetScreen(
                 }
             }
         }
+    }
     }
 }

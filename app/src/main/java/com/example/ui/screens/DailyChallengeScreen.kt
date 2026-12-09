@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -130,10 +132,10 @@ fun DailyChallengeScreen(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
+    val mainChallengeColumn: @Composable (Modifier) -> Unit = { containerMod ->
     Column(
-        modifier = Modifier
-            .fillMaxSize()
+        modifier = containerMod
             .background(Color(0xFFF9FBE7))
             .testTag("daily_challenge_screen")
     ) {
@@ -730,9 +732,31 @@ fun DailyChallengeScreen(
             }
         }
     }
-    if (showScratchpad) {
-        ScratchpadOverlay(onClose = { showScratchpad = false })
     }
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isWideScreen && showScratchpad) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFF9FBE7))
+                    .testTag("daily_tablet_scratchpad_split")
+            ) {
+                mainChallengeColumn(Modifier.weight(1.2f).fillMaxHeight())
+                ScratchpadOverlay(
+                    onClose = { showScratchpad = false },
+                    isSidePane = true,
+                    modifier = Modifier
+                        .weight(0.8f)
+                        .fillMaxHeight()
+                        .padding(12.dp)
+                )
+            }
+        } else {
+            mainChallengeColumn(Modifier.fillMaxSize())
+            if (showScratchpad) {
+                ScratchpadOverlay(onClose = { showScratchpad = false })
+            }
+        }
     }
 }
 

@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -72,6 +73,7 @@ fun BadgeScreen(
 
     val unlockedCount = badges.count { it.isUnlocked }
     val completionPercent = if (badges.isNotEmpty()) (unlockedCount * 100) / badges.size else 0
+    val isWide = LocalConfiguration.current.screenWidthDp >= 600
 
     LazyColumn(
         modifier = Modifier
@@ -245,150 +247,184 @@ fun BadgeScreen(
             Spacer(modifier = Modifier.height(12.dp))
         }
 
-        items(filteredBadges) { badge ->
-            val isUnlocked = badge.isUnlocked
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isUnlocked) Color(0xFFFFFDF5) else Color(0xFFFAFAFA)
-                ),
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    if (isUnlocked) badge.tier.primaryColor.copy(alpha = 0.6f) else Color(0xFFE0E0E0)
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = if (isUnlocked) 2.dp else 0.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp)
-                    .clickable { inspectingBadge = badge }
-                    .testTag("badge_card_${badge.id}")
-            ) {
+        if (isWide) {
+            items(filteredBadges.chunked(2)) { rowBadges ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .testTag("badge_tablet_row"),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Metallic Medal Disk
-                    Box(
-                        modifier = Modifier
-                            .size(58.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isUnlocked) {
-                                    Brush.linearGradient(
-                                        listOf(Color.White, badge.tier.primaryColor, badge.tier.secondaryColor)
-                                    )
-                                } else {
-                                    Brush.linearGradient(
-                                        listOf(Color(0xFFEEEEEE), Color(0xFFBDBDBD))
-                                    )
-                                }
-                            )
-                            .border(
-                                2.dp,
-                                if (isUnlocked) Color.White else Color(0xFFE0E0E0),
-                                CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (isUnlocked) badge.iconEmoji else "🔒",
-                            fontSize = 28.sp
+                    rowBadges.forEach { badge ->
+                        BadgeItemCard(
+                            badge = badge,
+                            onClick = { inspectingBadge = badge },
+                            modifier = Modifier.weight(1f)
                         )
                     }
-
-                    Spacer(modifier = Modifier.width(14.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = badge.title,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isUnlocked) Color(0xFF2E2014) else Color.Gray
-                            )
-
-                            // Tier pill
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isUnlocked) badge.tier.primaryColor.copy(alpha = 0.2f) else Color(0xFFEEEEEE))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = "${badge.tier.badgeIconTag} ${badge.tier.displayName}",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isUnlocked) badge.tier.secondaryColor else Color.Gray
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(2.dp))
-
-                        Text(
-                            text = badge.description,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        if (badge.flavorQuote.isNotEmpty()) {
-                            Text(
-                                text = "“${badge.flavorQuote}”",
-                                fontSize = 11.sp,
-                                color = if (isUnlocked) PrimarySun else Color.Gray,
-                                maxLines = 1
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        // Progress Bar & Target
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            LinearProgressIndicator(
-                                progress = { (badge.current.toFloat() / badge.target.toFloat()).coerceIn(0f, 1f) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp)),
-                                color = if (isUnlocked) Color(0xFF43A047) else PrimarySun,
-                                trackColor = Color(0xFFEEEEEE)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isUnlocked) "已达成 ✨" else "${badge.current.coerceAtMost(badge.target)}/${badge.target}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isUnlocked) Color(0xFF2E7D32) else Color.Gray
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        // Rewards row
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = "🪙 +${badge.rewardCoins}", fontSize = 11.sp, color = Color(0xFFE65100), fontWeight = FontWeight.Bold)
-                            if (badge.rewardDiamonds > 0) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(text = "💎 +${badge.rewardDiamonds}", fontSize = 11.sp, color = DiamondBlue, fontWeight = FontWeight.Bold)
-                            }
-                            if (isUnlocked && !badge.unlockedDate.isNullOrEmpty()) {
-                                Spacer(modifier = Modifier.weight(1f))
-                                Text(text = "达成于 ${badge.unlockedDate}", fontSize = 10.sp, color = Color.Gray)
-                            }
-                        }
+                    if (rowBadges.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
+            }
+        } else {
+            items(filteredBadges) { badge ->
+                BadgeItemCard(
+                    badge = badge,
+                    onClick = { inspectingBadge = badge },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
         item {
             Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun BadgeItemCard(
+    badge: AchievementBadge,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isUnlocked = badge.isUnlocked
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isUnlocked) Color(0xFFFFFDF5) else Color(0xFFFAFAFA)
+        ),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (isUnlocked) badge.tier.primaryColor.copy(alpha = 0.6f) else Color(0xFFE0E0E0)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isUnlocked) 2.dp else 0.dp),
+        modifier = modifier
+            .padding(vertical = 6.dp)
+            .clickable { onClick() }
+            .testTag("badge_card_${badge.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Metallic Medal Disk
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isUnlocked) {
+                            Brush.linearGradient(
+                                listOf(Color.White, badge.tier.primaryColor, badge.tier.secondaryColor)
+                            )
+                        } else {
+                            Brush.linearGradient(
+                                listOf(Color(0xFFEEEEEE), Color(0xFFBDBDBD))
+                            )
+                        }
+                    )
+                    .border(
+                        2.dp,
+                        if (isUnlocked) Color.White else Color(0xFFE0E0E0),
+                        CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isUnlocked) badge.iconEmoji else "🔒",
+                    fontSize = 28.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = badge.title,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isUnlocked) Color(0xFF2E2014) else Color.Gray
+                    )
+
+                    // Tier pill
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isUnlocked) badge.tier.primaryColor.copy(alpha = 0.2f) else Color(0xFFEEEEEE))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "${badge.tier.badgeIconTag} ${badge.tier.displayName}",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isUnlocked) badge.tier.secondaryColor else Color.Gray
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Text(
+                    text = badge.description,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (badge.flavorQuote.isNotEmpty()) {
+                    Text(
+                        text = "“${badge.flavorQuote}”",
+                        fontSize = 11.sp,
+                        color = if (isUnlocked) PrimarySun else Color.Gray,
+                        maxLines = 1
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Progress Bar & Target
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LinearProgressIndicator(
+                        progress = { (badge.current.toFloat() / badge.target.toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = if (isUnlocked) Color(0xFF43A047) else PrimarySun,
+                        trackColor = Color(0xFFEEEEEE)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isUnlocked) "已达成 ✨" else "${badge.current.coerceAtMost(badge.target)}/${badge.target}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isUnlocked) Color(0xFF2E7D32) else Color.Gray
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // Rewards row
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = "🪙 +${badge.rewardCoins}", fontSize = 11.sp, color = Color(0xFFE65100), fontWeight = FontWeight.Bold)
+                    if (badge.rewardDiamonds > 0) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = "💎 +${badge.rewardDiamonds}", fontSize = 11.sp, color = DiamondBlue, fontWeight = FontWeight.Bold)
+                    }
+                    if (isUnlocked && !badge.unlockedDate.isNullOrEmpty()) {
+                        Spacer(modifier = Modifier.weight(1f))
+                        Text(text = "达成于 ${badge.unlockedDate}", fontSize = 10.sp, color = Color.Gray)
+                    }
+                }
+            }
         }
     }
 }

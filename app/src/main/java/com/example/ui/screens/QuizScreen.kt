@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1255,7 +1256,32 @@ fun QuizScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (isWideScreen) {
+            if (isWideScreen && showScratchpad) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("quiz_tablet_scratchpad_split"),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        questionPane()
+                        optionsPane()
+                    }
+                    ScratchpadOverlay(
+                        onClose = { showScratchpad = false },
+                        isSidePane = true,
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .fillMaxHeight()
+                    )
+                }
+            } else if (isWideScreen) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1287,10 +1313,9 @@ fun QuizScreen(
                     questionPane()
                     optionsPane()
                 }
-            }
-
-            if (showScratchpad) {
-                ScratchpadOverlay(onClose = { showScratchpad = false })
+                if (showScratchpad) {
+                    ScratchpadOverlay(onClose = { showScratchpad = false })
+                }
             }
         }
     }

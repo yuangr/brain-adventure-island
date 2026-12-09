@@ -75,6 +75,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -201,6 +202,8 @@ fun MistakesScreen(
             onDismiss = { practiceList = null }
         )
     }
+
+    val isWideMistakes = LocalConfiguration.current.screenWidthDp >= 600
 
     LazyColumn(
         modifier = Modifier
@@ -453,14 +456,37 @@ fun MistakesScreen(
             }
         }
 
-        // Mistake item cards
-        items(filteredMistakes) { item ->
-            MistakeDetailCard(
-                item = item,
-                onStartPractice = { singlePracticingItem = item },
-                onStartAiVariant = { aiVariantTargetItem = item },
-                onQuickResolve = { onResolveMistake(item.questionId) }
-            )
+        // Mistake item cards (2 columns on tablets)
+        if (isWideMistakes) {
+            items(filteredMistakes.chunked(2)) { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    rowItems.forEach { item ->
+                        Box(modifier = Modifier.weight(1f)) {
+                            MistakeDetailCard(
+                                item = item,
+                                onStartPractice = { singlePracticingItem = item },
+                                onStartAiVariant = { aiVariantTargetItem = item },
+                                onQuickResolve = { onResolveMistake(item.questionId) }
+                            )
+                        }
+                    }
+                    if (rowItems.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        } else {
+            items(filteredMistakes) { item ->
+                MistakeDetailCard(
+                    item = item,
+                    onStartPractice = { singlePracticingItem = item },
+                    onStartAiVariant = { aiVariantTargetItem = item },
+                    onQuickResolve = { onResolveMistake(item.questionId) }
+                )
+            }
         }
     }
 }

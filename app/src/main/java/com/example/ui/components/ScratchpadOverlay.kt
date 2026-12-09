@@ -57,7 +57,8 @@ private data class InkStroke(
 @Composable
 fun ScratchpadOverlay(
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSidePane: Boolean = false
 ) {
     val strokes = remember { mutableStateListOf<InkStroke>() }
     var activePoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
@@ -67,12 +68,21 @@ fun ScratchpadOverlay(
     var selectedColorIdx by remember { mutableIntStateOf(0) }
     var strokeWidthPx by remember { mutableFloatStateOf(7f) }
 
-    Box(
-        modifier = modifier
+    val containerModifier = if (isSidePane) {
+        modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(18.dp))
+            .border(1.5.dp, PrimarySun.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+            .background(Color(0xF6FFFDF6))
+            .testTag("scratchpad_side_pane")
+    } else {
+        modifier
             .fillMaxSize()
             .background(Color(0xE8FFFDF6))
             .testTag("scratchpad_overlay")
-    ) {
+    }
+
+    Box(modifier = containerModifier) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -146,8 +156,17 @@ fun ScratchpadOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("✏️ 演算草稿纸", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = PrimarySun)
-                    Text("可直接在屏幕列竖式计算", fontSize = 10.sp, color = Color.Gray)
+                    Text(
+                        text = if (isSidePane) "✏️ 侧边演算草稿纸" else "✏️ 演算草稿纸",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PrimarySun
+                    )
+                    Text(
+                        text = if (isSidePane) "左侧看题，右侧直接手写竖式" else "可直接在屏幕列竖式计算",
+                        fontSize = 10.sp,
+                        color = Color.Gray
+                    )
                 }
 
                 Row(
@@ -214,7 +233,7 @@ fun ScratchpadOverlay(
                     .weight(1.3f)
                     .testTag("btn_close_scratchpad")
             ) {
-                Text("收起回答题 ✨", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(if (isSidePane) "收起草稿" else "收起回答题 ✨", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
