@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AiTutorService
@@ -33,7 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ComposeUiRobolectricTest {
 
     @get:Rule
@@ -65,13 +66,13 @@ class ComposeUiRobolectricTest {
                 }
             }
 
-            composeRule.onNodeWithTag("question_card").assertIsDisplayed()
+            composeRule.onNodeWithTag("question_card").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("btn_toggle_scratchpad").performClick()
             composeRule.onNodeWithTag("scratchpad_overlay").assertIsDisplayed()
             composeRule.onNodeWithTag("btn_close_scratchpad").performClick()
             composeRule.onNodeWithTag("scratchpad_overlay").assertDoesNotExist()
 
-            composeRule.onNodeWithTag("option_card_0").performClick()
+            composeRule.onNodeWithTag("option_card_0").performScrollTo().performClick()
             composeRule.onNodeWithTag("submit_answer_button").performClick()
             composeRule.waitForIdle()
             assertEquals(1, evaluatedCount)
@@ -97,9 +98,10 @@ class ComposeUiRobolectricTest {
         }
 
         composeRule.onNodeWithTag("ai_config_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("ai_preset_gemini").performClick()
-        composeRule.onNodeWithText("https://generativelanguage.googleapis.com", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("btn_save_ai_config").performClick()
+        composeRule.onNodeWithTag("ai_preset_gemini").performScrollTo().performClick()
+        composeRule.onNodeWithText("https://generativelanguage.googleapis.com", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_save_ai_config").performScrollTo().performClick()
+        composeRule.waitForIdle()
 
         assertNotNull(savedConfig)
         assertEquals("gemini", savedConfig?.presetId)
