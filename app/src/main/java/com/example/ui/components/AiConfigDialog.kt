@@ -430,5 +430,4 @@ internal fun AiConfigPanel(
                 }
             }
         }
-    }
 }
