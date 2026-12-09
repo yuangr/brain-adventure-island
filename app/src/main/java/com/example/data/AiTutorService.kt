@@ -5,6 +5,7 @@ import android.util.Base64
 import com.example.model.AiConfig
 import com.example.model.AiProtocol
 import com.example.model.AiProviderPreset
+import com.example.model.AiVisionCapability
 import com.example.model.MistakeItem
 import com.example.model.Question
 import com.example.model.Subject
@@ -422,9 +423,20 @@ class AiTutorService {
     }
 
     suspend fun recognizeMistakeFromBitmap(bitmap: Bitmap): Result<RecognizedMistake> = withContext(Dispatchers.IO) {
-        val cfg = activeConfig
+        val cfg = activeConfig.resolveVisionEndpoint()
         if (!cfg.isConfigured) {
-            return@withContext Result.failure(IllegalStateException("请先在「家长中心 → AI 接口设置」配置支持视觉识图的模型与 API Key"))
+            return@withContext Result.failure(
+                IllegalStateException("请先在「家长中心 → AI 接口设置」配置支持视觉识图的模型（若主模型为 DeepSeek 等纯文本模型，请开启「独立视觉接口」）")
+            )
+        }
+        if (cfg.baseUrl.contains("api.deepseek.com", ignoreCase = true) &&
+            !AiVisionCapability.isLikelyVisionModel(cfg.model, cfg.protocol, cfg.presetId)
+        ) {
+            return@withContext Result.failure(
+                IllegalStateException(
+                    "DeepSeek 官方模型（${cfg.model}）仅支持纯文本，不支持拍照识图。请在「家长中心 → AI 接口设置」开启「独立视觉接口」（如智谱 glm-4v-flash / 通义 qwen-vl-plus / Gemini），或手输题干后点击「AI 纯文本解题」。"
+                )
+            )
         }
         try {
             val maxDim = 1024
@@ -443,11 +455,14 @@ class AiTutorService {
                 {"subject":"数学或语文或英语","questionText":"完整题目文字","correctAnswer":"正确答案","studentWrongAnswer":"若图中有手写错答则提取否则留空","explanation":"面向小学生的清晰解析"}
             """.trimIndent()
 
-            val rawReply = when (cfg.protocol) {
+            val replyResult = when (cfg.protocol) {
                 AiProtocol.OPENAI_COMPATIBLE -> callOpenAiVision(cfg, prompt, base64Img)
                 AiProtocol.GEMINI -> callGeminiVision(cfg, prompt, base64Img)
                 AiProtocol.ANTHROPIC -> callAnthropicVision(cfg, prompt, base64Img)
-            } ?: return@withContext Result.failure(IllegalStateException("AI 视觉识别返回为空或当前模型不支持图片输入"))
+            }
+            val rawReply = replyResult.getOrElse { err ->
+                return@withContext Result.failure(err)
+            }
 
             val parsed = parseRecognizedMistakeJson(rawReply)
                 ?: return@withContext Result.failure(IllegalStateException("未能从 AI 回复中解析出题目，请确保拍照清晰"))
@@ -457,7 +472,69 @@ class AiTutorService {
         }
     }
 
-    private fun callOpenAiVision(config: AiConfig, prompt: String, base64Jpeg: String): String? {
+    /**
+     * 纯文本 AI 解题（适配 DeepSeek、GLM-4-Flash、Qwen-Plus 等纯文本模型）
+     */
+    suspend fun solveMistakeFromText(
+        questionText: String,
+        subjectHint: Subject? = null,
+        studentWrongAnswer: String = ""
+    ): Result<RecognizedMistake> = withContext(Dispatchers.IO) {
+        val cleanQuestion = questionText.trim()
+        if (cleanQuestion.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("请先输入题目内容"))
+        }
+        val cfg = activeConfig
+        if (!cfg.isConfigured) {
+            return@withContext Result.failure(
+                IllegalStateException("请先在「家长中心 → AI 接口设置」配置 API Key 与模型")
+            )
+        }
+        try {
+            val subjectLine = subjectHint?.displayName ?: "自动判断（数学或语文或英语）"
+            val wrongLine = studentWrongAnswer.trim().ifBlank { "未填写" }
+            val prompt = """
+                你是中国小学1-6年级全科辅导老师。请根据以下题目文字完成学科判断、标准答案与面向小学生的分步解析，严格输出纯JSON（不要markdown代码块）：
+                学科参考：$subjectLine
+                题目内容：$cleanQuestion
+                学生错答：$wrongLine
+                JSON格式：
+                {"subject":"数学或语文或英语","questionText":"整理规范后的完整题目文字","correctAnswer":"简洁准确的正确答案","studentWrongAnswer":"学生错答（若未提供可留空）","explanation":"面向小学生的清晰分步解题解析"}
+            """.trimIndent()
+
+            val rawReply = when (cfg.protocol) {
+                AiProtocol.OPENAI_COMPATIBLE -> callOpenAiText(cfg, prompt)
+                AiProtocol.GEMINI -> callGeminiText(cfg, prompt)
+                AiProtocol.ANTHROPIC -> callAnthropicText(cfg, prompt)
+            } ?: return@withContext Result.failure(
+                IllegalStateException("AI 解题请求失败或返回为空，请检查主模型配置与网络连接")
+            )
+
+            val parsed = parseRecognizedMistakeJson(rawReply)
+                ?: return@withContext Result.failure(IllegalStateException("未能从 AI 回复中解析出答案，请重试或补充题干条件"))
+            Result.success(parsed)
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("AI 纯文本解题失败：${e.message ?: "网络或接口异常"}"))
+        }
+    }
+
+    private fun extractHttpErrorMessage(code: Int, rawBody: String, modelName: String): String {
+        val lower = rawBody.lowercase()
+        if (code == 401 || code == 403) {
+            return "视觉模型鉴权失败 (HTTP $code)，请检查视觉接口 API Key 或余额"
+        }
+        if (listOf("image_url", "vision", "multimodal", "does not support image", "image input", "unknown variant").any { lower.contains(it) }) {
+            return "当前视觉模型（$modelName）不支持图片输入 (HTTP $code)。请在「家长中心 → AI 接口设置」切换支持识图的模型或开启「独立视觉接口」"
+        }
+        val detail = try {
+            JSONObject(rawBody).optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        } ?: rawBody.take(120).ifBlank { "无详细信息" }
+        return "视觉接口请求失败 (HTTP $code)：$detail"
+    }
+
+    private fun callOpenAiVision(config: AiConfig, prompt: String, base64Jpeg: String): Result<String> {
         val base = normalizeBaseUrl(config.baseUrl)
         val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
         val modelName = config.model.trim().ifBlank { "gpt-4o-mini" }
@@ -476,13 +553,21 @@ class AiTutorService {
             .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
             .build()
         client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val root = JSONObject(resp.body?.string().orEmpty())
-            return root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")
+            val rawBody = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                return Result.failure(IllegalStateException(extractHttpErrorMessage(resp.code, rawBody, modelName)))
+            }
+            val content = JSONObject(rawBody).optJSONArray("choices")?.optJSONObject(0)
+                ?.optJSONObject("message")?.optString("content").orEmpty()
+            return if (content.isBlank()) {
+                Result.failure(IllegalStateException("视觉模型（$modelName）返回内容为空"))
+            } else {
+                Result.success(content)
+            }
         }
     }
 
-    private fun callGeminiVision(config: AiConfig, prompt: String, base64Jpeg: String): String? {
+    private fun callGeminiVision(config: AiConfig, prompt: String, base64Jpeg: String): Result<String> {
         val base = normalizeBaseUrl(config.baseUrl).ifBlank { AiProviderPreset.GEMINI.defaultBaseUrl }
         val cleanModel = config.model.trim().removePrefix("models/").ifBlank { "gemini-2.5-flash" }
         val encodedKey = URLEncoder.encode(config.apiKey.trim(), "UTF-8")
@@ -501,14 +586,21 @@ class AiTutorService {
             .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
             .build()
         client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val root = JSONObject(resp.body?.string().orEmpty())
-            return root.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
-                ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text")
+            val rawBody = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                return Result.failure(IllegalStateException(extractHttpErrorMessage(resp.code, rawBody, cleanModel)))
+            }
+            val text = JSONObject(rawBody).optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty()
+            return if (text.isBlank()) {
+                Result.failure(IllegalStateException("Gemini 视觉模型（$cleanModel）返回内容为空"))
+            } else {
+                Result.success(text)
+            }
         }
     }
 
-    private fun callAnthropicVision(config: AiConfig, prompt: String, base64Jpeg: String): String? {
+    private fun callAnthropicVision(config: AiConfig, prompt: String, base64Jpeg: String): Result<String> {
         val base = normalizeBaseUrl(config.baseUrl)
         val url = if (base.endsWith("/v1")) "$base/messages" else "$base/v1/messages"
         val modelName = config.model.trim().ifBlank { AiProviderPreset.ANTHROPIC.defaultModel }
@@ -532,11 +624,20 @@ class AiTutorService {
             .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
             .build()
         client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val root = JSONObject(resp.body?.string().orEmpty())
-            val arr = root.optJSONArray("content") ?: return null
-            return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-                .firstOrNull { it.optString("type") == "text" }?.optString("text")
+            val rawBody = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                return Result.failure(IllegalStateException(extractHttpErrorMessage(resp.code, rawBody, modelName)))
+            }
+            val arr = JSONObject(rawBody).optJSONArray("content")
+            val text = if (arr != null) {
+                (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                    .firstOrNull { it.optString("type") == "text" }?.optString("text").orEmpty()
+            } else ""
+            return if (text.isBlank()) {
+                Result.failure(IllegalStateException("Claude 视觉模型（$modelName）返回内容为空"))
+            } else {
+                Result.success(text)
+            }
         }
     }
 

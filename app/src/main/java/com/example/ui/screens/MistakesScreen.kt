@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -60,7 +62,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1479,6 +1483,32 @@ private fun AiVariantPracticeDialog(
 /**
  * Photo / Quick-Add Custom Mistake Dialog
  */
+private fun decodeSampledBitmapFromUri(
+    context: android.content.Context,
+    uri: Uri,
+    maxDim: Int = 1600
+): Bitmap? {
+    return try {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
+        }
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+        var sampleSize = 1
+        while (rawW / sampleSize > maxDim || rawH / sampleSize > maxDim) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuickAddMistakeDialog(
@@ -1486,6 +1516,7 @@ private fun QuickAddMistakeDialog(
     onSaveMistake: (MistakeItem) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selectedSubject by remember { mutableStateOf(Subject.MATH) }
     var questionText by remember { mutableStateOf("") }
@@ -1495,12 +1526,31 @@ private fun QuickAddMistakeDialog(
     var capturedPhoto by remember { mutableStateOf<Bitmap?>(null) }
     var isRecognizingPhoto by remember { mutableStateOf(false) }
     var ocrFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var isSolvingText by remember { mutableStateOf(false) }
+    var textSolveFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
         if (bitmap != null) {
             capturedPhoto = bitmap
+            ocrFeedback = null
+        }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) { decodeSampledBitmapFromUri(context, uri) }
+                if (bmp != null) {
+                    capturedPhoto = bmp
+                    ocrFeedback = null
+                } else {
+                    ocrFeedback = "读取相册图片失败，请尝试其他图片" to false
+                }
+            }
         }
     }
 
@@ -1549,12 +1599,29 @@ private fun QuickAddMistakeDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                OutlinedButton(
-                    onClick = { cameraLauncher.launch(null) },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(text = if (capturedPhoto == null) "📷 拍摄作业错题照片（可选）" else "📷 重新拍摄照片")
+                    OutlinedButton(
+                        onClick = { cameraLauncher.launch(null) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (capturedPhoto == null) "📷 拍照录题" else "📷 重新拍照",
+                            fontSize = 12.sp
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { galleryLauncher.launch("image/*") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("btn_pick_gallery_photo")
+                    ) {
+                        Text("🖼️ 相册选图", fontSize = 12.sp)
+                    }
                 }
 
                 if (capturedPhoto != null) {
@@ -1568,6 +1635,15 @@ private fun QuickAddMistakeDialog(
                             .height(120.dp)
                             .clip(RoundedCornerShape(12.dp))
                     )
+                    if (!aiTutorService.getConfig().isEffectiveVisionSupported) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "⚠️ 当前未配置支持视觉识图的模型（如使用 DeepSeek 纯文本），建议前往「家长中心 → AI 接口设置」开启独立视觉模型，或下方手输题目后用「AI 纯文本解题」。",
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = Color(0xFF8C5300)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = {
@@ -1607,7 +1683,7 @@ private fun QuickAddMistakeDialog(
                     if (ocrFeedback != null) {
                         val (msg, ok) = ocrFeedback!!
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(text = msg, fontSize = 11.sp, color = if (ok) CorrectGreen else WrongRed)
+                        Text(text = msg, fontSize = 11.sp, color = if (ok) CorrectGreen else WrongRed, lineHeight = 15.sp)
                     }
                 }
 
@@ -1621,6 +1697,61 @@ private fun QuickAddMistakeDialog(
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        isSolvingText = true
+                        textSolveFeedback = null
+                        scope.launch {
+                            val res = aiTutorService.solveMistakeFromText(
+                                questionText = questionText,
+                                subjectHint = selectedSubject,
+                                studentWrongAnswer = wrongAnswerText
+                            )
+                            isSolvingText = false
+                            res.fold(
+                                onSuccess = { solved ->
+                                    selectedSubject = solved.subject
+                                    if (solved.questionText.isNotBlank()) questionText = solved.questionText
+                                    correctAnswerText = solved.correctAnswer
+                                    if (solved.studentWrongAnswer.isNotBlank() && wrongAnswerText.isBlank()) {
+                                        wrongAnswerText = solved.studentWrongAnswer
+                                    }
+                                    if (solved.explanation.isNotBlank()) explanationText = solved.explanation
+                                    textSolveFeedback = "✨ AI 已生成正确答案与分步解析！" to true
+                                },
+                                onFailure = { err ->
+                                    textSolveFeedback = (err.message ?: "AI 纯文本解题失败") to false
+                                }
+                            )
+                        }
+                    },
+                    enabled = questionText.isNotBlank() && !isSolvingText,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn_ai_text_solve")
+                ) {
+                    if (isSolvingText) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = PrimarySun)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("AI 正在生成答案与解析...", fontSize = 12.sp)
+                    } else {
+                        Text(
+                            text = "🧠 AI 纯文本解题（DeepSeek 等可用 · 自动填答案与解析）",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimarySun
+                        )
+                    }
+                }
+                if (textSolveFeedback != null) {
+                    val (tMsg, tOk) = textSolveFeedback!!
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(text = tMsg, fontSize = 11.sp, color = if (tOk) CorrectGreen else WrongRed, lineHeight = 15.sp)
+                }
 
                 Spacer(modifier = Modifier.height(8.dp))
 

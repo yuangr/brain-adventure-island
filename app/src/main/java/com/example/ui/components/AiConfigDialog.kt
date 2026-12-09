@@ -56,6 +56,8 @@ import com.example.data.AiTutorService
 import com.example.model.AiConfig
 import com.example.model.AiProtocol
 import com.example.model.AiProviderPreset
+import com.example.model.AiVisionCapability
+import com.example.model.AiVisionMode
 import com.example.ui.theme.CorrectGreen
 import com.example.ui.theme.PrimarySun
 import com.example.ui.theme.SecondarySky
@@ -96,14 +98,35 @@ internal fun AiConfigPanel(
     var model by remember { mutableStateOf(currentConfig.model) }
     var availableModels by remember { mutableStateOf(currentConfig.cachedModels) }
 
+    var visionMode by remember { mutableStateOf(currentConfig.visionMode) }
+    var visionPresetId by remember { mutableStateOf(currentConfig.visionPresetId) }
+    var visionProtocol by remember { mutableStateOf(currentConfig.visionProtocol) }
+    var visionBaseUrl by remember { mutableStateOf(currentConfig.visionBaseUrl) }
+    var visionApiKey by remember { mutableStateOf(currentConfig.visionApiKey) }
+    var visionModel by remember { mutableStateOf(currentConfig.visionModel) }
+    var visionAvailableModels by remember { mutableStateOf(currentConfig.visionCachedModels) }
+
     var showApiKey by remember { mutableStateOf(false) }
+    var showVisionApiKey by remember { mutableStateOf(false) }
     var modelSearch by remember { mutableStateOf("") }
     var isFetchingModels by remember { mutableStateOf(false) }
     var fetchFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var isFetchingVisionModels by remember { mutableStateOf(false) }
+    var visionFetchFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    val primarySupportsVision = remember(model, protocol, presetId) {
+        AiVisionCapability.isLikelyVisionModel(model, protocol, presetId)
+    }
 
     val filteredModels = remember(availableModels, modelSearch) {
         val q = modelSearch.trim().lowercase()
         if (q.isEmpty()) availableModels else availableModels.filter { it.lowercase().contains(q) }
+    }
+
+    val sortedVisionModels = remember(visionAvailableModels, visionProtocol, visionPresetId) {
+        visionAvailableModels.sortedByDescending {
+            AiVisionCapability.isLikelyVisionModel(it, visionProtocol, visionPresetId)
+        }
     }
 
     Surface(
@@ -333,7 +356,10 @@ internal fun AiConfigPanel(
                             ) {
                                 filteredModels.take(50).forEach { m ->
                                     val isChosen = model == m
-                                    Box(
+                                    val isVision = AiVisionCapability.isLikelyVisionModel(m, protocol, presetId)
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
@@ -350,7 +376,14 @@ internal fun AiConfigPanel(
                                             text = if (isChosen) "✓ $m" else m,
                                             fontSize = 12.sp,
                                             fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isChosen) SecondarySky else Color.DarkGray
+                                            color = if (isChosen) SecondarySky else Color.DarkGray,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = if (isVision) "📷 识图" else "📝 纯文本",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isVision) CorrectGreen else Color(0xFF9E6B00)
                                         )
                                     }
                                 }
@@ -370,9 +403,351 @@ internal fun AiConfigPanel(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Primary Model Vision Capability Hint
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (primarySupportsVision) Color(0xFFEEFBF3) else Color(0xFFFFF8E8)
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (primarySupportsVision) CorrectGreen.copy(alpha = 0.4f) else Color(0xFFFFB74D)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (!primarySupportsVision) Modifier.testTag("text_only_vision_warning") else Modifier)
+                ) {
+                    Text(
+                        text = if (primarySupportsVision) {
+                            "✅ 当前主模型支持文本 + 视觉识图，可直接用于拍照识题"
+                        } else {
+                            "⚠️ 当前主模型（${model.ifBlank { "未填" }}）仅支持纯文本，不支持拍照识图；如需拍照识题，请在下方配置独立视觉模型或同厂商视觉模型。"
+                        },
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = if (primarySupportsVision) Color(0xFF1F6E3D) else Color(0xFF8C5300),
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // 5. Vision / Multimodal Routing Section
+                Text(text = "5. 拍照识图（多模态视觉）设置", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AiVisionMode.entries.forEach { mode ->
+                        val selected = visionMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) PrimarySun else Color(0xFFF3F3F3))
+                                .clickable {
+                                    visionMode = mode
+                                    if (mode == AiVisionMode.SAME_PROVIDER_MODEL) {
+                                        val suggested = AiProviderPreset.fromId(presetId).defaultVisionModel
+                                        if (!suggested.isNullOrBlank() && (visionModel.isBlank() || visionPresetId != presetId)) {
+                                            visionModel = suggested
+                                        }
+                                    }
+                                    visionFetchFeedback = null
+                                }
+                                .padding(vertical = 7.dp, horizontal = 4.dp)
+                                .testTag("ai_vision_mode_${mode.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mode.label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Color.White else Color.DarkGray
+                            )
+                        }
+                    }
+                }
+
+                if (visionMode == AiVisionMode.SAME_PROVIDER_MODEL) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val sameProviderVisionCandidates = remember(availableModels, protocol, presetId) {
+                        availableModels.filter { AiVisionCapability.isLikelyVisionModel(it, protocol, presetId) }
+                    }
+                    if (sameProviderVisionCandidates.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            sameProviderVisionCandidates.take(10).forEach { vm ->
+                                val chosen = visionModel == vm
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (chosen) SecondarySky else Color(0xFFF3F7FF))
+                                        .clickable { visionModel = vm }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "📷 $vm",
+                                        fontSize = 11.sp,
+                                        color = if (chosen) Color.White else SecondarySky,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                    OutlinedTextField(
+                        value = visionModel,
+                        onValueChange = { visionModel = it },
+                        label = { Text("同厂商视觉模型 ID（如 qwen-vl-plus / glm-4v-flash）", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_same_provider_vision_model")
+                    )
+                }
+
+                if (visionMode == AiVisionMode.DEDICATED_PROVIDER) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF9FBFF)),
+                        border = BorderStroke(1.dp, SecondarySky.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dedicated_vision_card")
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "选择视觉厂商（拍照识图专属，不影响主对话/出题模型）",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SecondarySky
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                AiProviderPreset.entries.filter { it.supportsVisionPreset }.forEach { preset ->
+                                    val selected = visionPresetId == preset.id
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (selected) SecondarySky else Color.White)
+                                            .border(
+                                                1.dp,
+                                                if (selected) SecondarySky else Color(0xFFE0E0E0),
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable {
+                                                visionPresetId = preset.id
+                                                visionProtocol = preset.protocol
+                                                if (preset != AiProviderPreset.CUSTOM) {
+                                                    visionBaseUrl = preset.defaultBaseUrl
+                                                    visionModel = preset.defaultVisionModel ?: preset.defaultModel
+                                                }
+                                                visionAvailableModels = emptyList()
+                                                visionFetchFeedback = null
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            .testTag("ai_vision_preset_${preset.id}")
+                                    ) {
+                                        Text(
+                                            text = preset.displayName,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) Color.White else Color.DarkGray
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                AiProtocol.entries.forEach { p ->
+                                    val selected = visionProtocol == p
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (selected) SecondarySky else Color.White)
+                                            .border(
+                                                1.dp,
+                                                if (selected) SecondarySky else Color(0xFFE0E0E0),
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable {
+                                                visionProtocol = p
+                                                visionFetchFeedback = null
+                                            }
+                                            .padding(vertical = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = p.shortLabel,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) Color.White else Color.DarkGray
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            OutlinedTextField(
+                                value = visionBaseUrl,
+                                onValueChange = { visionBaseUrl = it },
+                                label = { Text("视觉 Base URL", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            OutlinedTextField(
+                                value = visionApiKey,
+                                onValueChange = { visionApiKey = it },
+                                label = { Text("视觉 API Key（仅加密保存本地）", fontSize = 11.sp) },
+                                singleLine = true,
+                                visualTransformation = if (showVisionApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showVisionApiKey = !showVisionApiKey }) {
+                                        Text(text = if (showVisionApiKey) "🙈" else "👁️", fontSize = 13.sp)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            OutlinedButton(
+                                onClick = {
+                                    isFetchingVisionModels = true
+                                    visionFetchFeedback = null
+                                    coroutineScope.launch {
+                                        val res = aiTutorService.fetchAvailableModels(visionProtocol, visionBaseUrl, visionApiKey)
+                                        isFetchingVisionModels = false
+                                        res.fold(
+                                            onSuccess = { list ->
+                                                visionAvailableModels = list
+                                                if (visionModel.isBlank() || !list.contains(visionModel)) {
+                                                    visionModel = list.firstOrNull {
+                                                        AiVisionCapability.isLikelyVisionModel(it, visionProtocol, visionPresetId)
+                                                    } ?: list.first()
+                                                }
+                                                visionFetchFeedback = "成功读取 ${list.size} 个视觉接口模型，可点击下方选用" to true
+                                            },
+                                            onFailure = { err ->
+                                                visionFetchFeedback = (err.message ?: "读取视觉模型失败") to false
+                                            }
+                                        )
+                                    }
+                                },
+                                enabled = !isFetchingVisionModels,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("btn_fetch_vision_models")
+                            ) {
+                                if (isFetchingVisionModels) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = SecondarySky
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("正在读取视觉模型列表...", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Text("🔄 读取可用视觉模型列表", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SecondarySky)
+                                }
+                            }
+
+                            if (visionFetchFeedback != null) {
+                                val (vMsg, vOk) = visionFetchFeedback!!
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = vMsg,
+                                    fontSize = 11.sp,
+                                    color = if (vOk) CorrectGreen else WrongRed
+                                )
+                            }
+
+                            if (sortedVisionModels.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 130.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    sortedVisionModels.take(40).forEach { vm ->
+                                        val isChosen = visionModel == vm
+                                        val isVis = AiVisionCapability.isLikelyVisionModel(vm, visionProtocol, visionPresetId)
+                                        Row(
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (isChosen) SecondarySky.copy(alpha = 0.16f) else Color.White)
+                                                .border(
+                                                    1.dp,
+                                                    if (isChosen) SecondarySky else Color(0xFFE5E5E5),
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .clickable { visionModel = vm }
+                                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isChosen) "✓ $vm" else vm,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isChosen) SecondarySky else Color.DarkGray,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = if (isVis) "📷 识图" else "📝 纯文本",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isVis) CorrectGreen else Color.Gray
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            OutlinedTextField(
+                                value = visionModel,
+                                onValueChange = { visionModel = it },
+                                label = { Text("视觉模型 ID", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "💡 提示：未填写 API Key 时将自动使用内置离线智能题库变式引擎，所有错题练习均可正常离线使用。",
+                    text = "💡 提示：未填写 API Key 时将自动使用内置离线智能题库变式引擎；若主模型仅支持纯文本，录错题时仍可使用「AI 纯文本解题」。",
                     fontSize = 11.sp,
                     color = Color.Gray,
                     lineHeight = 16.sp
@@ -393,7 +768,14 @@ internal fun AiConfigPanel(
                                     baseUrl = baseUrl,
                                     apiKey = "",
                                     model = model,
-                                    cachedModels = availableModels
+                                    cachedModels = availableModels,
+                                    visionMode = visionMode,
+                                    visionPresetId = visionPresetId,
+                                    visionProtocol = visionProtocol,
+                                    visionBaseUrl = visionBaseUrl,
+                                    visionApiKey = "",
+                                    visionModel = visionModel,
+                                    visionCachedModels = visionAvailableModels
                                 )
                             )
                             onDismiss()
@@ -413,7 +795,14 @@ internal fun AiConfigPanel(
                                     baseUrl = baseUrl,
                                     apiKey = apiKey,
                                     model = model,
-                                    cachedModels = availableModels
+                                    cachedModels = availableModels,
+                                    visionMode = visionMode,
+                                    visionPresetId = visionPresetId,
+                                    visionProtocol = visionProtocol,
+                                    visionBaseUrl = visionBaseUrl,
+                                    visionApiKey = visionApiKey,
+                                    visionModel = visionModel,
+                                    visionCachedModels = visionAvailableModels
                                 )
                             )
                             onDismiss()

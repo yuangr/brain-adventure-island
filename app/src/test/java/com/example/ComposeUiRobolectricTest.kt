@@ -14,6 +14,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.AiTutorService
 import com.example.data.QuestionRepository
 import com.example.model.AiConfig
+import com.example.model.AiVisionMode
 import com.example.model.ChildProfile
 import com.example.model.Mascot
 import com.example.model.ParentSettings
@@ -173,5 +174,35 @@ class ComposeUiRobolectricTest {
         composeRule.onNodeWithText("输入计算结果").performTextInput(answer2.toString())
         composeRule.onNodeWithText("验证进入").performClick()
         composeRule.onNodeWithText("🧒 多孩学习档案切换").assertIsDisplayed()
+    }
+
+    @Test
+    fun `AiConfigPanel warns on DeepSeek text-only and configures dedicated vision provider`() {
+        var savedConfig: AiConfig? = null
+        val service = AiTutorService()
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                AiConfigPanel(
+                    currentConfig = AiConfig(),
+                    aiTutorService = service,
+                    onSaveConfig = { savedConfig = it },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("text_only_vision_warning").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("ai_vision_mode_dedicated_provider").performScrollTo().performClick()
+        composeRule.onNodeWithTag("dedicated_vision_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("ai_vision_preset_qwen").performScrollTo().performClick()
+        composeRule.onNodeWithTag("btn_save_ai_config").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertNotNull(savedConfig)
+        assertEquals("deepseek", savedConfig?.presetId)
+        assertEquals(AiVisionMode.DEDICATED_PROVIDER, savedConfig?.visionMode)
+        assertEquals("qwen", savedConfig?.visionPresetId)
+        assertEquals("qwen-vl-plus", savedConfig?.visionModel)
     }
 }

@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AiTutorService
 import com.example.data.DynamicQuestionEngine
@@ -16,6 +17,8 @@ import com.example.data.db.toEntity
 import com.example.model.AiConfig
 import com.example.model.AiProtocol
 import com.example.model.AiProviderPreset
+import com.example.model.AiVisionCapability
+import com.example.model.AiVisionMode
 import com.example.model.AudioSettings
 import com.example.model.BgmTrack
 import com.example.model.Grade
@@ -40,6 +43,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -1063,6 +1067,84 @@ class ExampleRobolectricTest {
         val beforeMins = vm.todayStudiedMinutes.value
         vm.addStudiedMinutes(5)
         assertEquals(beforeMins + 5, vm.todayStudiedMinutes.value)
+    }
+
+    @Test
+    fun `test AiVisionCapability, dual endpoint resolution, vision secret encryption, and pure-text guards`() = runTest {
+        // Capability classification across common models
+        assertFalse(AiVisionCapability.isLikelyVisionModel("deepseek-chat", AiProtocol.OPENAI_COMPATIBLE, AiProviderPreset.DEEPSEEK.id))
+        assertFalse(AiVisionCapability.isLikelyVisionModel("deepseek-reasoner", AiProtocol.OPENAI_COMPATIBLE, AiProviderPreset.DEEPSEEK.id))
+        assertFalse(AiVisionCapability.isLikelyVisionModel("qwen-plus", AiProtocol.OPENAI_COMPATIBLE, AiProviderPreset.QWEN.id))
+        assertFalse(AiVisionCapability.isLikelyVisionModel("glm-4-flash", AiProtocol.OPENAI_COMPATIBLE, AiProviderPreset.ZHIPU.id))
+        assertTrue(AiVisionCapability.isLikelyVisionModel("qwen-vl-plus", AiProtocol.OPENAI_COMPATIBLE, AiProviderPreset.QWEN.id))
+        assertTrue(AiVisionCapability.isLikelyVisionModel("glm-4v-flash", AiProtocol.OPENAI_COMPATIBLE, AiProviderPreset.ZHIPU.id))
+        assertTrue(AiVisionCapability.isLikelyVisionModel("gpt-4o-mini", AiProtocol.OPENAI_COMPATIBLE, AiProviderPreset.OPENAI.id))
+        assertTrue(AiVisionCapability.isLikelyVisionModel("Qwen/Qwen2.5-VL-72B-Instruct", AiProtocol.OPENAI_COMPATIBLE, AiProviderPreset.SILICONFLOW.id))
+        assertTrue(AiVisionCapability.isLikelyVisionModel("gemini-2.5-flash", AiProtocol.GEMINI, AiProviderPreset.GEMINI.id))
+        assertTrue(AiVisionCapability.isLikelyVisionModel("claude-3-5-sonnet-latest", AiProtocol.ANTHROPIC, AiProviderPreset.ANTHROPIC.id))
+
+        // Follow primary DeepSeek is text-only; dedicated Zhipu 4V enables vision
+        val deepSeekOnly = AiConfig(
+            presetId = AiProviderPreset.DEEPSEEK.id,
+            baseUrl = AiProviderPreset.DEEPSEEK.defaultBaseUrl,
+            apiKey = "sk-ds-123",
+            model = "deepseek-chat",
+            visionMode = AiVisionMode.FOLLOW_PRIMARY
+        )
+        assertFalse(deepSeekOnly.isEffectiveVisionSupported)
+        assertEquals("deepseek-chat", deepSeekOnly.resolveVisionEndpoint().model)
+
+        val sameProviderCfg = AiConfig(
+            presetId = AiProviderPreset.QWEN.id,
+            baseUrl = AiProviderPreset.QWEN.defaultBaseUrl,
+            apiKey = "sk-qwen-123",
+            model = "qwen-plus",
+            visionMode = AiVisionMode.SAME_PROVIDER_MODEL,
+            visionModel = "qwen-vl-plus"
+        )
+        assertTrue(sameProviderCfg.isEffectiveVisionSupported)
+        assertEquals("qwen-vl-plus", sameProviderCfg.resolveVisionEndpoint().model)
+        assertEquals("sk-qwen-123", sameProviderCfg.resolveVisionEndpoint().apiKey)
+
+        val dualCfg = deepSeekOnly.copy(
+            visionMode = AiVisionMode.DEDICATED_PROVIDER,
+            visionPresetId = AiProviderPreset.ZHIPU.id,
+            visionProtocol = AiProviderPreset.ZHIPU.protocol,
+            visionBaseUrl = AiProviderPreset.ZHIPU.defaultBaseUrl,
+            visionApiKey = "zhipu-vis-secret-999",
+            visionModel = "glm-4v-flash"
+        )
+        assertTrue(dualCfg.isEffectiveVisionSupported)
+        val resolvedEp = dualCfg.resolveVisionEndpoint()
+        assertEquals("glm-4v-flash", resolvedEp.model)
+        assertEquals("zhipu-vis-secret-999", resolvedEp.apiKey)
+
+        // Persist and reload via MainViewModel verifying encrypted vision key
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm1 = MainViewModel(app)
+        vm1.updateAiConfig(dualCfg)
+        val metaPrefs = app.getSharedPreferences("quest_profiles_meta", Context.MODE_PRIVATE)
+        val rawStoredVisionKey = metaPrefs.getString("ai_vision_api_key", "") ?: ""
+        assertFalse(rawStoredVisionKey.contains("zhipu-vis-secret-999"))
+
+        val vm2 = MainViewModel(app)
+        assertEquals(AiVisionMode.DEDICATED_PROVIDER, vm2.aiConfig.value.visionMode)
+        assertEquals("glm-4v-flash", vm2.aiConfig.value.visionModel)
+        assertEquals("zhipu-vis-secret-999", vm2.aiConfig.value.visionApiKey)
+
+        // Pre-flight DeepSeek image guard & pure-text validation
+        val service = AiTutorService()
+        service.updateConfig(deepSeekOnly)
+        val bmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val visionErr = service.recognizeMistakeFromBitmap(bmp)
+        assertTrue(visionErr.isFailure)
+        assertTrue(visionErr.exceptionOrNull()?.message.orEmpty().contains("DeepSeek"))
+
+        val blankTextErr = service.solveMistakeFromText("   ")
+        assertTrue(blankTextErr.isFailure)
+        service.updateConfig(AiConfig(apiKey = ""))
+        val noKeyErr = service.solveMistakeFromText("35 + 47 = ?")
+        assertTrue(noKeyErr.isFailure)
     }
 }
 

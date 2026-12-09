@@ -50,6 +50,7 @@ import com.example.data.DynamicQuestionEngine
 import com.example.data.QuestionRepository
 import com.example.data.db.toDomainModel
 import com.example.model.AiProviderPreset
+import com.example.model.AiVisionMode
 import com.example.model.Question
 import com.example.model.StageInfo
 import com.example.ui.components.AchievementUnlockDialog
@@ -235,11 +236,22 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
     }
 
     if (showParentCenterDialog) {
-        val aiSummary = if (aiConfig.isConfigured) {
-            val presetName = AiProviderPreset.fromId(aiConfig.presetId).displayName
-            "已配置：$presetName · ${aiConfig.model.ifBlank { "默认模型" }}"
-        } else {
-            "未配置 API Key · 当前使用本地离线变式题库"
+        val presetName = AiProviderPreset.fromId(aiConfig.presetId).displayName
+        val vPresetName = AiProviderPreset.fromId(aiConfig.visionPresetId).displayName
+        val primaryModelName = aiConfig.model.ifBlank { "默认模型" }
+        val aiSummary = when {
+            aiConfig.isConfigured && aiConfig.visionMode == AiVisionMode.DEDICATED_PROVIDER && aiConfig.isVisionConfigured ->
+                "文本：$presetName($primaryModelName) ｜ 识图：$vPresetName(${aiConfig.visionModel.ifBlank { "默认" }})"
+            aiConfig.isConfigured && aiConfig.visionMode == AiVisionMode.SAME_PROVIDER_MODEL ->
+                "$presetName · 文本:$primaryModelName ｜ 识图:${aiConfig.visionModel.ifBlank { primaryModelName }}"
+            aiConfig.isConfigured && !aiConfig.isEffectiveVisionSupported ->
+                "已配置：$presetName · $primaryModelName（纯文本，未配识图）"
+            aiConfig.isConfigured ->
+                "已配置：$presetName · $primaryModelName（文本+识图）"
+            aiConfig.isVisionConfigured ->
+                "已配置识图：$vPresetName · ${aiConfig.visionModel.ifBlank { "默认" }}"
+            else ->
+                "未配置 API Key · 当前使用本地离线变式题库"
         }
         ParentCenterDialog(
             profiles = profiles,

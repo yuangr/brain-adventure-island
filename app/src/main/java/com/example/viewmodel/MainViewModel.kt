@@ -122,13 +122,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateAiConfig(config: AiConfig) {
         val cleanedModels = config.cachedModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val cleanedVisionModels = config.visionCachedModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val finalConfig = config.copy(
             baseUrl = config.baseUrl.trim(),
             apiKey = config.apiKey.trim(),
             model = config.model.trim(),
-            cachedModels = cleanedModels
+            cachedModels = cleanedModels,
+            visionBaseUrl = config.visionBaseUrl.trim(),
+            visionApiKey = config.visionApiKey.trim(),
+            visionModel = config.visionModel.trim(),
+            visionCachedModels = cleanedVisionModels
         )
         val modelsArr = JSONArray().apply { cleanedModels.forEach { put(it) } }
+        val visionModelsArr = JSONArray().apply { cleanedVisionModels.forEach { put(it) } }
         metaPrefs.edit()
             .putString("ai_preset_id", finalConfig.presetId)
             .putString("ai_protocol", finalConfig.protocol.id)
@@ -136,6 +142,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putString("ai_api_key", CryptoHelper.encrypt(finalConfig.apiKey))
             .putString("ai_model", finalConfig.model)
             .putString("ai_cached_models_json", modelsArr.toString())
+            .putString("ai_vision_mode", finalConfig.visionMode.id)
+            .putString("ai_vision_preset_id", finalConfig.visionPresetId)
+            .putString("ai_vision_protocol", finalConfig.visionProtocol.id)
+            .putString("ai_vision_base_url", finalConfig.visionBaseUrl)
+            .putString("ai_vision_api_key", CryptoHelper.encrypt(finalConfig.visionApiKey))
+            .putString("ai_vision_model", finalConfig.visionModel)
+            .putString("ai_vision_cached_models_json", visionModelsArr.toString())
             .apply()
         _aiConfig.value = finalConfig
         aiTutorService.updateConfig(finalConfig)
@@ -162,13 +175,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             emptyList()
         }
+
+        val visionMode = com.example.model.AiVisionMode.fromId(metaPrefs.getString("ai_vision_mode", null))
+        val visionPreset = AiProviderPreset.fromId(metaPrefs.getString("ai_vision_preset_id", AiProviderPreset.ZHIPU.id))
+        val visionProtocol = AiProtocol.fromId(metaPrefs.getString("ai_vision_protocol", visionPreset.protocol.id))
+        val visionBaseUrl = metaPrefs.getString("ai_vision_base_url", visionPreset.defaultBaseUrl) ?: visionPreset.defaultBaseUrl
+        val rawStoredVisionKey = metaPrefs.getString("ai_vision_api_key", "") ?: ""
+        val visionApiKey = CryptoHelper.decrypt(rawStoredVisionKey)
+        if (rawStoredVisionKey.isNotEmpty() && !rawStoredVisionKey.startsWith("enc_v1:") && !rawStoredVisionKey.startsWith("local_v1:") && visionApiKey.isNotEmpty()) {
+            metaPrefs.edit().putString("ai_vision_api_key", CryptoHelper.encrypt(visionApiKey)).apply()
+        }
+        val defaultVisionModel = visionPreset.defaultVisionModel ?: visionPreset.defaultModel
+        val visionModel = metaPrefs.getString("ai_vision_model", defaultVisionModel) ?: defaultVisionModel
+        val visionCachedJson = metaPrefs.getString("ai_vision_cached_models_json", null)
+        val visionCachedModels = if (!visionCachedJson.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(visionCachedJson)
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
         return AiConfig(
             presetId = preset.id,
             protocol = protocol,
             baseUrl = baseUrl,
             apiKey = apiKey,
             model = model,
-            cachedModels = cachedModels
+            cachedModels = cachedModels,
+            visionMode = visionMode,
+            visionPresetId = visionPreset.id,
+            visionProtocol = visionProtocol,
+            visionBaseUrl = visionBaseUrl,
+            visionApiKey = visionApiKey,
+            visionModel = visionModel,
+            visionCachedModels = visionCachedModels
         )
     }
 
