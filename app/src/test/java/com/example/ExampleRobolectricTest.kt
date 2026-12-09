@@ -26,7 +26,12 @@ import com.example.model.MascotSpecies
 import com.example.model.MistakeItem
 import com.example.model.PowerUpType
 import com.example.model.Subject
+import com.example.ui.components.ApiKeyGuidePanel
+import com.example.ui.components.BeginnerComboPreset
+import com.example.ui.components.BitmapCropMath
+import com.example.ui.components.NormalizedCropRect
 import com.example.ui.components.ParentGateGenerator
+import com.example.ui.components.ProviderApiGuideRegistry
 import com.example.ui.screens.MatchingDataBank
 import com.example.ui.screens.MatchingMode
 import com.example.ui.screens.MathBlitzGenerator
@@ -1145,6 +1150,37 @@ class ExampleRobolectricTest {
         service.updateConfig(AiConfig(apiKey = ""))
         val noKeyErr = service.solveMistakeFromText("35 + 47 = ?")
         assertTrue(noKeyErr.isFailure)
+    }
+
+    @Test
+    fun `test BitmapCropMath clamping, cropping, rotation, and ProviderApiGuideRegistry coverage`() {
+        val clamped = BitmapCropMath.clampRect(NormalizedCropRect(-0.5f, -0.2f, 1.5f, 1.4f))
+        assertEquals(0f, clamped.left, 0.001f)
+        assertEquals(0f, clamped.top, 0.001f)
+        assertEquals(1f, clamped.right, 0.001f)
+        assertEquals(1f, clamped.bottom, 0.001f)
+
+        val tinyClamped = BitmapCropMath.clampRect(NormalizedCropRect(0.5f, 0.5f, 0.51f, 0.51f), minSize = 0.12f)
+        assertTrue(tinyClamped.right - tinyClamped.left >= 0.119f)
+        assertTrue(tinyClamped.bottom - tinyClamped.top >= 0.119f)
+
+        val src = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888)
+        val cropped = BitmapCropMath.cropBitmap(src, NormalizedCropRect(0.25f, 0.2f, 0.75f, 0.8f))
+        assertEquals(100, cropped.width)
+        assertEquals(60, cropped.height)
+
+        val rotated = BitmapCropMath.rotateBitmap90(src)
+        assertEquals(100, rotated.width)
+        assertEquals(200, rotated.height)
+
+        // All 9 concrete provider presets have guides with valid console URLs & >=3 steps
+        val concretePresets = AiProviderPreset.entries.filter { it != AiProviderPreset.CUSTOM }
+        assertEquals(concretePresets.size, ProviderApiGuideRegistry.providerGuides.size)
+        ProviderApiGuideRegistry.providerGuides.forEach { guide ->
+            assertTrue(guide.consoleUrl.startsWith("https://"))
+            assertTrue(guide.steps.size >= 3)
+        }
+        assertEquals(3, ProviderApiGuideRegistry.beginnerCombos.size)
     }
 }
 

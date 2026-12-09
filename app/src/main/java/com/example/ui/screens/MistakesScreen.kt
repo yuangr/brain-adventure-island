@@ -2,7 +2,11 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -83,6 +87,7 @@ import com.example.model.MistakeItem
 import com.example.model.Question
 import com.example.model.Subject
 import com.example.ui.components.HintDialog
+import com.example.ui.components.PhotoCropDialog
 import com.example.ui.theme.CorrectGreen
 import com.example.ui.theme.CorrectLight
 import com.example.ui.theme.JoyYellow
@@ -1486,7 +1491,7 @@ private fun AiVariantPracticeDialog(
 private fun decodeSampledBitmapFromUri(
     context: android.content.Context,
     uri: Uri,
-    maxDim: Int = 1600
+    maxDim: Int = 2048
 ): Bitmap? {
     return try {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -1501,9 +1506,38 @@ private fun decodeSampledBitmapFromUri(
             sampleSize *= 2
         }
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
+        val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: return null
+
+        val rotationDegrees = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val exif = ExifInterface(stream)
+                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } ?: 0f
+        }.getOrDefault(0f)
+
+        if (rotationDegrees != 0f) {
+            val matrix = Matrix().apply { postRotate(rotationDegrees) }
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        } else {
+            decoded
         }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun createCameraImageUri(context: android.content.Context): Uri? {
+    return try {
+        val dir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
+        val file = File(dir, "capture_${System.currentTimeMillis()}.jpg")
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     } catch (_: Exception) {
         null
     }
@@ -1523,17 +1557,39 @@ private fun QuickAddMistakeDialog(
     var wrongAnswerText by remember { mutableStateOf("") }
     var correctAnswerText by remember { mutableStateOf("") }
     var explanationText by remember { mutableStateOf("") }
+    var originalPhoto by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingCropPhoto by remember { mutableStateOf<Bitmap?>(null) }
     var capturedPhoto by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var isRecognizingPhoto by remember { mutableStateOf(false) }
     var ocrFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var isSolvingText by remember { mutableStateOf(false) }
     var textSolveFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
     val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) {
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) { decodeSampledBitmapFromUri(context, uri) }
+                if (bmp != null) {
+                    originalPhoto = bmp
+                    pendingCropPhoto = bmp
+                    ocrFeedback = null
+                } else {
+                    ocrFeedback = "读取拍摄照片失败，请重试" to false
+                }
+            }
+        }
+    }
+
+    val cameraPreviewFallbackLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
         if (bitmap != null) {
-            capturedPhoto = bitmap
+            originalPhoto = bitmap
+            pendingCropPhoto = bitmap
             ocrFeedback = null
         }
     }
@@ -1545,13 +1601,31 @@ private fun QuickAddMistakeDialog(
             scope.launch {
                 val bmp = withContext(Dispatchers.IO) { decodeSampledBitmapFromUri(context, uri) }
                 if (bmp != null) {
-                    capturedPhoto = bmp
+                    originalPhoto = bmp
+                    pendingCropPhoto = bmp
                     ocrFeedback = null
                 } else {
                     ocrFeedback = "读取相册图片失败，请尝试其他图片" to false
                 }
             }
         }
+    }
+
+    if (pendingCropPhoto != null) {
+        PhotoCropDialog(
+            sourceBitmap = pendingCropPhoto!!,
+            onConfirmCrop = { cropped ->
+                capturedPhoto = cropped
+                pendingCropPhoto = null
+                ocrFeedback = null
+            },
+            onDismiss = {
+                if (capturedPhoto == null) {
+                    capturedPhoto = pendingCropPhoto
+                }
+                pendingCropPhoto = null
+            }
+        )
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -1604,7 +1678,15 @@ private fun QuickAddMistakeDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { cameraLauncher.launch(null) },
+                        onClick = {
+                            val uri = createCameraImageUri(context)
+                            if (uri != null) {
+                                pendingCameraUri = uri
+                                cameraLauncher.launch(uri)
+                            } else {
+                                cameraPreviewFallbackLauncher.launch(null)
+                            }
+                        },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -1626,15 +1708,31 @@ private fun QuickAddMistakeDialog(
 
                 if (capturedPhoto != null) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Image(
-                        bitmap = capturedPhoto!!.asImageBitmap(),
-                        contentDescription = "错题照片预览",
-                        contentScale = ContentScale.Crop,
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(120.dp)
+                            .height(150.dp)
                             .clip(RoundedCornerShape(12.dp))
-                    )
+                            .background(Color(0xFFF5F6F8))
+                    ) {
+                        Image(
+                            bitmap = capturedPhoto!!.asImageBitmap(),
+                            contentDescription = "已剪裁错题照片预览",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { pendingCropPhoto = originalPhoto ?: capturedPhoto },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_recrop_photo")
+                    ) {
+                        Text("✂️ 重新剪裁 / 旋转图片（框选单题更精准）", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                     if (!aiTutorService.getConfig().isEffectiveVisionSupported) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(

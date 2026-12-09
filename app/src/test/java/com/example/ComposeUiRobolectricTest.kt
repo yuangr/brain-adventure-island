@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -21,7 +22,10 @@ import com.example.model.ParentSettings
 import com.example.model.StageInfo
 import com.example.model.Subject
 import com.example.ui.components.AiConfigPanel
+import com.example.ui.components.ApiKeyGuidePanel
+import com.example.ui.components.BeginnerComboPreset
 import com.example.ui.components.ParentCenterPanel
+import com.example.ui.components.PhotoCropPanel
 import com.example.ui.screens.QuizScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.util.SoundPlayer
@@ -204,5 +208,57 @@ class ComposeUiRobolectricTest {
         assertEquals(AiVisionMode.DEDICATED_PROVIDER, savedConfig?.visionMode)
         assertEquals("qwen", savedConfig?.visionPresetId)
         assertEquals("qwen-vl-plus", savedConfig?.visionModel)
+    }
+
+    @Test
+    fun `PhotoCropPanel rotates and confirms cropped bitmap`() {
+        var croppedBitmap: Bitmap? = null
+        val src = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                PhotoCropPanel(
+                    sourceBitmap = src,
+                    onConfirmCrop = { croppedBitmap = it },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("photo_crop_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_crop_rotate").performClick()
+        composeRule.onNodeWithTag("btn_crop_reset").performClick()
+        composeRule.onNodeWithTag("btn_crop_confirm").performClick()
+        composeRule.waitForIdle()
+
+        assertNotNull(croppedBitmap)
+        // After 90-degree rotation + full reset, 400x200 becomes 200x400
+        assertEquals(200, croppedBitmap?.width)
+        assertEquals(400, croppedBitmap?.height)
+    }
+
+    @Test
+    fun `ApiKeyGuidePanel applies deepseek plus zhipu beginner combo`() {
+        var chosenCombo: BeginnerComboPreset? = null
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                ApiKeyGuidePanel(
+                    initialPresetId = "deepseek",
+                    onApplyBeginnerCombo = { chosenCombo = it },
+                    onSelectProviderFromGuide = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("api_key_guide_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("guide_combo_deepseek_zhipu").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertNotNull(chosenCombo)
+        assertEquals("deepseek", chosenCombo?.primaryPreset?.id)
+        assertEquals(AiVisionMode.DEDICATED_PROVIDER, chosenCombo?.visionMode)
+        assertEquals("zhipu", chosenCombo?.visionPreset?.id)
     }
 }

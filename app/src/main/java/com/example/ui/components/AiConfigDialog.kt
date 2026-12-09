@@ -113,6 +113,51 @@ internal fun AiConfigPanel(
     var fetchFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var isFetchingVisionModels by remember { mutableStateOf(false) }
     var visionFetchFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var showGuideDialog by remember { mutableStateOf(false) }
+    var guideInitialPresetId by remember { mutableStateOf(presetId) }
+
+    if (showGuideDialog) {
+        ApiKeyGuideDialog(
+            initialPresetId = guideInitialPresetId,
+            onApplyBeginnerCombo = { combo ->
+                presetId = combo.primaryPreset.id
+                protocol = combo.primaryPreset.protocol
+                baseUrl = combo.primaryPreset.defaultBaseUrl
+                model = combo.primaryPreset.defaultModel
+                availableModels = emptyList()
+                fetchFeedback = null
+
+                visionMode = combo.visionMode
+                val vp = combo.visionPreset ?: combo.primaryPreset
+                visionPresetId = vp.id
+                visionProtocol = vp.protocol
+                visionBaseUrl = vp.defaultBaseUrl
+                visionModel = vp.defaultVisionModel ?: vp.defaultModel
+                visionAvailableModels = emptyList()
+                visionFetchFeedback = null
+                showGuideDialog = false
+            },
+            onSelectProviderFromGuide = { chosenPreset ->
+                if (visionMode == AiVisionMode.DEDICATED_PROVIDER && guideInitialPresetId == visionPresetId) {
+                    visionPresetId = chosenPreset.id
+                    visionProtocol = chosenPreset.protocol
+                    visionBaseUrl = chosenPreset.defaultBaseUrl
+                    visionModel = chosenPreset.defaultVisionModel ?: chosenPreset.defaultModel
+                    visionAvailableModels = emptyList()
+                    visionFetchFeedback = null
+                } else {
+                    presetId = chosenPreset.id
+                    protocol = chosenPreset.protocol
+                    baseUrl = chosenPreset.defaultBaseUrl
+                    model = chosenPreset.defaultModel
+                    availableModels = emptyList()
+                    fetchFeedback = null
+                }
+                showGuideDialog = false
+            },
+            onDismiss = { showGuideDialog = false }
+        )
+    }
 
     val primarySupportsVision = remember(model, protocol, presetId) {
         AiVisionCapability.isLikelyVisionModel(model, protocol, presetId)
@@ -164,6 +209,31 @@ internal fun AiConfigPanel(
                     IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                         Icon(imageVector = Icons.Default.Close, contentDescription = "关闭", tint = Color.Gray)
                     }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Beginner API Key Guide Banner
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF7EB)),
+                    border = BorderStroke(1.dp, Color(0xFFFFCC80)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            guideInitialPresetId = presetId
+                            showGuideDialog = true
+                        }
+                        .testTag("btn_open_api_guide")
+                ) {
+                    Text(
+                        text = "📖 不会申请 API Key？点我看各厂商保姆级获取教程（含免费额度与一键新手方案）→",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFB35300),
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -263,6 +333,20 @@ internal fun AiConfigPanel(
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
+                )
+
+                val currentPresetDisplay = AiProviderPreset.fromId(presetId).displayName
+                Text(
+                    text = "❓ 不知道怎么获取 $currentPresetDisplay 的 Key？点我看 3 步教程 →",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SecondarySky,
+                    modifier = Modifier
+                        .padding(top = 5.dp)
+                        .clickable {
+                            guideInitialPresetId = presetId
+                            showGuideDialog = true
+                        }
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -630,6 +714,20 @@ internal fun AiConfigPanel(
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth()
+                            )
+
+                            val currentVisionDisplay = AiProviderPreset.fromId(visionPresetId).displayName
+                            Text(
+                                text = "❓ 如何申请 $currentVisionDisplay 视觉 Key？点我看教程 →",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SecondarySky,
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .clickable {
+                                        guideInitialPresetId = visionPresetId
+                                        showGuideDialog = true
+                                    }
                             )
 
                             Spacer(modifier = Modifier.height(8.dp))
