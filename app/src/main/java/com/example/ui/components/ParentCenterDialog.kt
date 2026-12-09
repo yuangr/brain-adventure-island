@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,22 +41,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.data.UpdateCheckResult
+import com.example.data.WebDavConfig
 import com.example.model.ChildProfile
 import com.example.model.ParentSettings
 import com.example.ui.theme.CorrectGreen
 import com.example.ui.theme.PrimarySun
 import com.example.ui.theme.SecondarySky
 import com.example.ui.theme.WrongRed
+import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 data class ParentGateChallenge(
@@ -99,9 +107,18 @@ fun ParentCenterDialog(
     aiConfigSummary: String? = null,
     onOpenAiConfig: (() -> Unit)? = null,
     onExportBackup: (() -> String)? = null,
-    onImportBackup: ((String) -> Result<Int>)? = null
+    onImportBackup: ((String) -> Result<Int>)? = null,
+    todayStudiedMinutes: Int = 0,
+    webDavConfig: WebDavConfig = WebDavConfig(),
+    onSaveWebDavConfig: ((WebDavConfig) -> Unit)? = null,
+    onTestWebDav: (suspend (WebDavConfig) -> Result<String>)? = null,
+    onUploadWebDav: (suspend () -> Result<String>)? = null,
+    onDownloadWebDav: (suspend () -> Result<Int>)? = null,
+    currentVersionName: String = "1.1",
+    onCheckUpdate: (suspend () -> Result<UpdateCheckResult>)? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var isVerified by remember { mutableStateOf(false) }
     var gateChallenge by remember { mutableStateOf(ParentGateGenerator.nextChallenge()) }
     var gateInput by remember { mutableStateOf("") }
@@ -115,6 +132,18 @@ fun ParentCenterDialog(
     var showImportBox by remember { mutableStateOf(false) }
     var importJsonText by remember { mutableStateOf("") }
     var backupFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    var showWebDavBox by remember { mutableStateOf(false) }
+    var davUrl by remember(webDavConfig) { mutableStateOf(webDavConfig.serverUrl) }
+    var davUser by remember(webDavConfig) { mutableStateOf(webDavConfig.username) }
+    var davPass by remember(webDavConfig) { mutableStateOf(webDavConfig.password) }
+    var davFile by remember(webDavConfig) { mutableStateOf(webDavConfig.remoteFileName) }
+    var isWebDavBusy by remember { mutableStateOf(false) }
+    var webDavFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var updateError by remember { mutableStateOf<String?>(null) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -327,7 +356,7 @@ fun ParentCenterDialog(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // 2. Eye-Care Reminder Intervals
+                    // 2. Eye-Care Reminder Intervals & Daily Limit
                     Text(text = "👀 护眼定时休息提醒", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -340,6 +369,40 @@ fun ParentCenterDialog(
                                     .background(if (selected) SecondarySky else Color(0xFFF2F2F2))
                                     .clickable {
                                         onUpdateParentSettings(parentSettings.copy(eyeCareMinutes = mins))
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color.White else Color.DarkGray
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "⏱️ 每日学习总时长上限", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(text = "今日已学 $todayStudiedMinutes 分钟", fontSize = 11.sp, color = SecondarySky, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(30 to "30分钟", 45 to "45分钟", 60 to "60分钟", 0 to "不限").forEach { (mins, label) ->
+                            val selected = parentSettings.dailyLimitMinutes == mins
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) PrimarySun else Color(0xFFF2F2F2))
+                                    .clickable {
+                                        onUpdateParentSettings(parentSettings.copy(dailyLimitMinutes = mins))
                                     }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
@@ -502,6 +565,198 @@ fun ParentCenterDialog(
                             )
                         }
                     }
+
+                    if (onSaveWebDavConfig != null) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(text = "☁️ WebDAV 云同步（NAS / 坚果云）", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (showWebDavBox) "收起 ▴" else "展开配置 ▾",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SecondarySky,
+                                modifier = Modifier.clickable { showWebDavBox = !showWebDavBox }
+                            )
+                        }
+                        if (showWebDavBox) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = davUrl,
+                                onValueChange = { davUrl = it },
+                                label = { Text("WebDAV 目录地址（如 https://.../dav/）", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = davUser,
+                                onValueChange = { davUser = it },
+                                label = { Text("账号 / 用户名", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = davPass,
+                                onValueChange = { davPass = it },
+                                label = { Text("密码 / 应用授权码（已加密保存）", fontSize = 11.sp) },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = davFile,
+                                onValueChange = { davFile = it },
+                                label = { Text("云端备份文件名", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val cfg = WebDavConfig(davUrl, davUser, davPass, davFile)
+                                        onSaveWebDavConfig(cfg)
+                                        if (onTestWebDav != null) {
+                                            isWebDavBusy = true
+                                            scope.launch {
+                                                val res = onTestWebDav(cfg)
+                                                isWebDavBusy = false
+                                                res.fold(
+                                                    onSuccess = { webDavFeedback = it to true },
+                                                    onFailure = { webDavFeedback = (it.message ?: "连接失败") to false }
+                                                )
+                                            }
+                                        }
+                                    },
+                                    enabled = !isWebDavBusy,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("测试", fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onSaveWebDavConfig(WebDavConfig(davUrl, davUser, davPass, davFile))
+                                        if (onUploadWebDav != null) {
+                                            isWebDavBusy = true
+                                            scope.launch {
+                                                val res = onUploadWebDav()
+                                                isWebDavBusy = false
+                                                res.fold(
+                                                    onSuccess = { webDavFeedback = it to true },
+                                                    onFailure = { webDavFeedback = (it.message ?: "上传失败") to false }
+                                                )
+                                            }
+                                        }
+                                    },
+                                    enabled = !isWebDavBusy,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("☁️ 上传", fontSize = 11.sp)
+                                }
+                                Button(
+                                    onClick = {
+                                        onSaveWebDavConfig(WebDavConfig(davUrl, davUser, davPass, davFile))
+                                        if (onDownloadWebDav != null) {
+                                            isWebDavBusy = true
+                                            scope.launch {
+                                                val res = onDownloadWebDav()
+                                                isWebDavBusy = false
+                                                res.fold(
+                                                    onSuccess = { c -> webDavFeedback = "🎉 已从云端恢复 $c 个档案进度！" to true },
+                                                    onFailure = { webDavFeedback = (it.message ?: "下载失败") to false }
+                                                )
+                                            }
+                                        }
+                                    },
+                                    enabled = !isWebDavBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = SecondarySky),
+                                    modifier = Modifier.weight(1.2f)
+                                ) {
+                                    Text("⬇️ 拉取恢复", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (isWebDavBusy) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            }
+                            if (webDavFeedback != null) {
+                                val (msg, ok) = webDavFeedback!!
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(text = msg, fontSize = 11.sp, color = if (ok) CorrectGreen else WrongRed)
+                            }
+                        }
+                    }
+
+                    if (onCheckUpdate != null) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(text = "🚀 应用版本：v$currentVersionName", fontSize = 12.sp, color = Color.DarkGray)
+                            OutlinedButton(
+                                onClick = {
+                                    isCheckingUpdate = true
+                                    updateError = null
+                                    scope.launch {
+                                        val res = onCheckUpdate()
+                                        isCheckingUpdate = false
+                                        res.fold(
+                                            onSuccess = { updateResult = it },
+                                            onFailure = { updateError = it.message ?: "检查更新失败" }
+                                        )
+                                    }
+                                },
+                                enabled = !isCheckingUpdate,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(if (isCheckingUpdate) "检查中..." else "🔄 检查新版本", fontSize = 11.sp)
+                            }
+                        }
+                        if (updateError != null) {
+                            Text(text = updateError!!, fontSize = 11.sp, color = WrongRed)
+                        }
+                        updateResult?.let { u ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Card(
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF3F8FF)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = if (u.hasUpdate) "发现新版本 ${u.latestTag}！" else "已是最新版本（${u.latestTag}）",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (u.hasUpdate) PrimarySun else CorrectGreen
+                                    )
+                                    if (u.releaseNotes.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(text = u.releaseNotes, fontSize = 11.sp, color = Color.DarkGray)
+                                    }
+                                    if (u.hasUpdate && u.downloadUrl.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Button(
+                                            onClick = {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.downloadUrl)))
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = PrimarySun),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("前往下载覆盖安装新版本", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -547,6 +802,87 @@ fun EyeCareReminderDialog(
                     modifier = Modifier.fillMaxWidth().height(46.dp)
                 ) {
                     Text("我已远眺休息好啦 ✨", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DailyLimitLockDialog(
+    studiedMinutes: Int,
+    limitMinutes: Int,
+    onUnlockExtra15Minutes: () -> Unit
+) {
+    var gateChallenge by remember { mutableStateOf(ParentGateGenerator.nextChallenge()) }
+    var gateInput by remember { mutableStateOf("") }
+    var gateError by remember { mutableStateOf(false) }
+
+    Dialog(onDismissRequest = {}) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White,
+            border = BorderStroke(2.dp, PrimarySun),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+                .testTag("daily_limit_lock_dialog")
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(text = "🌙⏰", fontSize = 40.sp)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "今日学习时长已达上限",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PrimarySun
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "今日已累计学习 $studiedMinutes 分钟（上限 $limitMinutes 分钟）。保护视力，休息一下吧！如需继续，请家长计算解锁：",
+                    fontSize = 12.sp,
+                    color = Color(0xFF5D4037),
+                    lineHeight = 18.sp
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "请计算：${gateChallenge.expression} = ？",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = SecondarySky
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = gateInput,
+                    onValueChange = {
+                        gateInput = it
+                        gateError = false
+                    },
+                    label = { Text("输入计算结果解锁 +15 分钟") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (gateError) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("计算有误，请重新核对后再试", fontSize = 11.sp, color = WrongRed)
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        if (gateInput.trim().toIntOrNull() == gateChallenge.answer) {
+                            onUnlockExtra15Minutes()
+                        } else {
+                            gateError = true
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimarySun),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                ) {
+                    Text("家长验证并延时 15 分钟", fontWeight = FontWeight.Bold)
                 }
             }
         }

@@ -1,13 +1,12 @@
 package com.example.data.db
 
 import androidx.room.Entity
-import androidx.room.PrimaryKey
 import com.example.model.MistakeItem
 import com.example.model.Subject
 
-@Entity(tableName = "mistakes")
+@Entity(tableName = "mistakes", primaryKeys = ["profileId", "questionId"])
 data class MistakeEntity(
-    @PrimaryKey
+    val profileId: String = "default",
     val questionId: String,
     val questionText: String,
     val textbookSource: String,
@@ -26,7 +25,8 @@ data class MistakeEntity(
     val nextReviewAt: Long = timestamp
 )
 
-fun MistakeItem.toEntity(): MistakeEntity = MistakeEntity(
+fun MistakeItem.toEntity(profileId: String = "default"): MistakeEntity = MistakeEntity(
+    profileId = profileId,
     questionId = questionId,
     questionText = questionText,
     textbookSource = textbookSource,

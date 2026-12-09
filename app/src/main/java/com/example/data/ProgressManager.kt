@@ -23,6 +23,7 @@ import com.example.model.OverallLearningStats
 import com.example.model.ParentSettings
 import com.example.model.PetShopItem
 import com.example.model.PowerUpType
+import com.example.model.Question
 import com.example.model.RareDressUpRewards
 import com.example.model.RewardType
 import com.example.model.Subject
@@ -47,7 +48,8 @@ import kotlin.random.Random
 class ProgressManager(
     context: Context,
     prefsName: String = "quest_learning_prefs",
-    private val mistakeDao: MistakeDao? = null
+    private val mistakeDao: MistakeDao? = null,
+    private val profileId: String = "default"
 ) {
 
     private val appContext = context.applicationContext
@@ -576,7 +578,7 @@ class ProgressManager(
         saveMistakes(current)
         mistakeDao?.let { dao ->
             ioScope.launch {
-                try { dao.upsertMistake(savedItem.toEntity()) } catch (_: Exception) {}
+                try { dao.upsertMistake(savedItem.toEntity(profileId)) } catch (_: Exception) {}
             }
         }
         bumpProgressVersion()
@@ -608,7 +610,7 @@ class ProgressManager(
         updatedItem?.let { item ->
             mistakeDao?.let { dao ->
                 ioScope.launch {
-                    try { dao.upsertMistake(item.toEntity()) } catch (_: Exception) {}
+                    try { dao.upsertMistake(item.toEntity(profileId)) } catch (_: Exception) {}
                 }
             }
         }
@@ -781,6 +783,12 @@ class ProgressManager(
             appendLine("• 错题巩固：已掌握 ${stats.mistakesResolved}/${stats.totalMistakesRecorded} 题（巩固率 ${stats.mistakeMasteryRatePercentage.toInt()}%）")
             appendLine("• 口算闪电战最高分：${_mathBlitzBestScore.value} 分 | 最高连对：${_maxStreak.value} 题")
             appendLine("• 建议重点强化学科：$weakest")
+        }
+    }
+
+    fun setDailyChallengeQuestionsOverride(questions: List<Question>) {
+        if (questions.isNotEmpty()) {
+            _dailyChallengeTask.value = _dailyChallengeTask.value.copy(questions = questions)
         }
     }
 

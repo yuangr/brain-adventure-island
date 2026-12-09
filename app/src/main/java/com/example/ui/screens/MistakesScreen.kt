@@ -58,7 +58,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -168,6 +170,7 @@ fun MistakesScreen(
     // Photo / Quick-Add custom mistake modal
     if (showQuickAddDialog) {
         QuickAddMistakeDialog(
+            aiTutorService = resolvedAiTutor,
             onSaveMistake = { newItem ->
                 onRecordNewMistake?.invoke(newItem)
                 showQuickAddDialog = false
@@ -1479,15 +1482,19 @@ private fun AiVariantPracticeDialog(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuickAddMistakeDialog(
+    aiTutorService: AiTutorService,
     onSaveMistake: (MistakeItem) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var selectedSubject by remember { mutableStateOf(Subject.MATH) }
     var questionText by remember { mutableStateOf("") }
     var wrongAnswerText by remember { mutableStateOf("") }
     var correctAnswerText by remember { mutableStateOf("") }
     var explanationText by remember { mutableStateOf("") }
     var capturedPhoto by remember { mutableStateOf<Bitmap?>(null) }
+    var isRecognizingPhoto by remember { mutableStateOf(false) }
+    var ocrFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
@@ -1561,6 +1568,47 @@ private fun QuickAddMistakeDialog(
                             .height(120.dp)
                             .clip(RoundedCornerShape(12.dp))
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val photo = capturedPhoto ?: return@OutlinedButton
+                            isRecognizingPhoto = true
+                            ocrFeedback = null
+                            scope.launch {
+                                val res = aiTutorService.recognizeMistakeFromBitmap(photo)
+                                isRecognizingPhoto = false
+                                res.fold(
+                                    onSuccess = { rec ->
+                                        selectedSubject = rec.subject
+                                        questionText = rec.questionText
+                                        correctAnswerText = rec.correctAnswer
+                                        if (rec.studentWrongAnswer.isNotBlank()) wrongAnswerText = rec.studentWrongAnswer
+                                        if (rec.explanation.isNotBlank()) explanationText = rec.explanation
+                                        ocrFeedback = "✨ AI 已自动识别并填入题目、答案与解析！" to true
+                                    },
+                                    onFailure = { err ->
+                                        ocrFeedback = (err.message ?: "识题失败") to false
+                                    }
+                                )
+                            }
+                        },
+                        enabled = !isRecognizingPhoto,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("btn_ai_ocr_mistake")
+                    ) {
+                        if (isRecognizingPhoto) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = SecondarySky)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("AI 正在识别图片内容...", fontSize = 12.sp)
+                        } else {
+                            Text("🤖 AI 拍照识题（自动识别填入）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SecondarySky)
+                        }
+                    }
+                    if (ocrFeedback != null) {
+                        val (msg, ok) = ocrFeedback!!
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(text = msg, fontSize = 11.sp, color = if (ok) CorrectGreen else WrongRed)
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

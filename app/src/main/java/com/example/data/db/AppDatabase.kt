@@ -11,12 +11,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-@Database(entities = [Question::class, MistakeEntity::class], version = 3, exportSchema = false)
+@Database(entities = [Question::class, MistakeEntity::class, DailyCacheEntity::class], version = 4, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun questionDao(): QuestionDao
     abstract fun mistakeDao(): MistakeDao
+    abstract fun dailyCacheDao(): DailyCacheDao
 
     companion object {
         @Volatile

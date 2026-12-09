@@ -67,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -82,6 +83,7 @@ import com.example.model.Subject
 import com.example.ui.components.HintDialog
 import com.example.ui.components.MascotWidget
 import com.example.ui.components.RewardDialog
+import com.example.ui.components.ScratchpadOverlay
 import com.example.ui.theme.CorrectGreen
 import com.example.ui.theme.CorrectLight
 import com.example.ui.theme.DiamondBlue
@@ -167,6 +169,7 @@ fun QuizScreen(
     }
 
     val currentHintCount = currentQuestion?.let { questionHintLevels[it.id] ?: 0 } ?: 0
+    var showScratchpad by remember { mutableStateOf(false) }
 
     // 倒计时紧急告警呼吸动画
     val pulseAnim = remember { Animatable(1f) }
@@ -366,6 +369,25 @@ fun QuizScreen(
                         }
                         Spacer(modifier = Modifier.width(6.dp))
                     }
+
+                    // 草稿纸开关
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFFFF3E0))
+                            .border(1.dp, PrimarySun.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .clickable { showScratchpad = true }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("btn_toggle_scratchpad")
+                    ) {
+                        Text(
+                            text = "✏️ 草稿",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimarySun
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
 
                     // 答对题数统计
                     Box(
@@ -693,14 +715,9 @@ fun QuizScreen(
         }
 
         val isMultiple = currentQuestion.isMultipleChoice
+        val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp)
-        ) {
+        val questionPane: @Composable () -> Unit = {
             // ================= 1. 题目展示区 =================
             // 题型标签与出处栏
             Row(
@@ -982,7 +999,9 @@ fun QuizScreen(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
             }
+        }
 
+        val optionsPane: @Composable () -> Unit = {
             // 多选提示辅导字
             if (isMultiple) {
                 Row(
@@ -1229,6 +1248,50 @@ fun QuizScreen(
 
             // 留白给底部栏
             Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            if (isWideScreen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        questionPane()
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        optionsPane()
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp)
+                ) {
+                    questionPane()
+                    optionsPane()
+                }
+            }
+
+            if (showScratchpad) {
+                ScratchpadOverlay(onClose = { showScratchpad = false })
+            }
         }
     }
 }

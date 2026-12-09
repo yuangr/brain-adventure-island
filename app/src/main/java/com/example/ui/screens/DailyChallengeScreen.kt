@@ -69,6 +69,7 @@ import com.example.model.Mascot
 import com.example.model.Question
 import com.example.model.Subject
 import com.example.ui.components.MascotWidget
+import com.example.ui.components.ScratchpadOverlay
 import com.example.ui.theme.PrimarySun
 import com.example.ui.theme.SecondarySky
 import com.example.util.SoundPlayer
@@ -100,6 +101,7 @@ fun DailyChallengeScreen(
 
     var completionResult by remember { mutableStateOf<DailyChallengeRewardResult?>(null) }
     var showCompletionDialog by remember { mutableStateOf(false) }
+    var showScratchpad by remember { mutableStateOf(false) }
 
     val currentQuestion: Question? = questions.getOrNull(currentIndex)
 
@@ -128,6 +130,7 @@ fun DailyChallengeScreen(
         )
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -195,19 +198,32 @@ fun DailyChallengeScreen(
                         }
                     }
 
-                    // Date Pill
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFFF5F5F5))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = dailyTask.date,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.Gray
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFFFF3E0))
+                                .border(1.dp, PrimarySun.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                .clickable { showScratchpad = true }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("btn_toggle_scratchpad")
+                        ) {
+                            Text("✏️ 草稿", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PrimarySun)
+                        }
+                        // Date Pill
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFF5F5F5))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = dailyTask.date,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.Gray
+                            )
+                        }
                     }
                 }
 
@@ -713,6 +729,10 @@ fun DailyChallengeScreen(
                 }
             }
         }
+    }
+    if (showScratchpad) {
+        ScratchpadOverlay(onClose = { showScratchpad = false })
+    }
     }
 }
 

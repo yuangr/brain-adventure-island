@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -83,16 +84,17 @@ fun RewardDialog(
     }
 
     Dialog(onDismissRequest = {}) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = Color.White,
-            shadowElevation = 12.dp,
-            border = androidx.compose.foundation.BorderStroke(3.dp, JoyYellow),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp)
-                .testTag("reward_dialog")
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = Color.White,
+                shadowElevation = 12.dp,
+                border = androidx.compose.foundation.BorderStroke(3.dp, JoyYellow),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(8.dp)
+                    .testTag("reward_dialog")
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -261,6 +263,10 @@ fun RewardDialog(
                         Text(text = "返回地图 🗺️", fontSize = 14.sp)
                     }
                 }
+            }
+            }
+            if (stars >= 2) {
+                ConfettiOverlay(modifier = Modifier.matchParentSize())
             }
         }
     }

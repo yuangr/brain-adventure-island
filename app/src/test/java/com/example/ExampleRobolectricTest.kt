@@ -4,8 +4,13 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AiTutorService
+import com.example.data.DynamicQuestionEngine
 import com.example.data.ProgressManager
 import com.example.data.QuestionRepository
+import com.example.data.UpdateCheckerService
+import com.example.data.WebDavConfig
+import com.example.data.WebDavSyncService
+import com.example.data.db.DailyCacheEntity
 import com.example.data.db.toDomainModel
 import com.example.data.db.toEntity
 import com.example.model.AiConfig
@@ -22,6 +27,10 @@ import com.example.ui.components.ParentGateGenerator
 import com.example.ui.screens.MatchingDataBank
 import com.example.ui.screens.MatchingMode
 import com.example.ui.screens.MathBlitzGenerator
+import com.example.ui.screens.PoetryBlankBank
+import com.example.ui.screens.WordScrambleBank
+import com.example.ui.screens.evaluateSpeechSimilarity
+import com.example.util.CryptoHelper
 import com.example.util.SoundPlayer
 import com.example.viewmodel.MainViewModel
 import org.junit.Assert.assertEquals
@@ -906,6 +915,154 @@ class ExampleRobolectricTest {
             }
             assertEquals(computed, c.answer)
         }
+    }
+
+    @Test
+    fun `test CryptoHelper encrypts and decrypts credentials and keeps legacy plaintext compatibility`() {
+        val secret = "sk-test-key-987654321"
+        val encrypted = CryptoHelper.encrypt(secret)
+        assertTrue(encrypted != secret)
+        assertTrue(encrypted.startsWith("enc_v1:") || encrypted.startsWith("local_v1:"))
+        assertEquals(secret, CryptoHelper.decrypt(encrypted))
+        assertEquals("legacy_plain_key", CryptoHelper.decrypt("legacy_plain_key"))
+        assertEquals("", CryptoHelper.encrypt(""))
+    }
+
+    @Test
+    fun `test Room v4 MistakeDao profile isolation and DailyCacheDao persistence`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(context, com.example.data.db.AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val mistakeDao = db.mistakeDao()
+            val now = System.currentTimeMillis()
+            val m = MistakeItem(
+                questionId = "SHARED_Q1",
+                questionText = "2 + 3 = ?",
+                textbookSource = "一年级数学",
+                studentWrongAnswer = "6",
+                correctAnswer = "5",
+                explanation = "2+3=5",
+                timestamp = now,
+                subject = Subject.MATH,
+                nextReviewAt = now - 1000L
+            )
+            mistakeDao.upsertMistake(m.toEntity(profileId = "child_a"))
+            mistakeDao.upsertMistake(m.copy(studentWrongAnswer = "4").toEntity(profileId = "child_b"))
+
+            assertEquals(1, mistakeDao.getMistakeCountByProfile("child_a"))
+            assertEquals(1, mistakeDao.getMistakeCountByProfile("child_b"))
+            val aMistakes = mistakeDao.getMistakesByProfile("child_a").first()
+            val bMistakes = mistakeDao.getMistakesByProfile("child_b").first()
+            assertEquals("6", aMistakes.first().studentWrongAnswer)
+            assertEquals("4", bMistakes.first().studentWrongAnswer)
+
+            mistakeDao.deleteMistakeByProfile("child_a", "SHARED_Q1")
+            assertEquals(0, mistakeDao.getMistakeCountByProfile("child_a"))
+            assertEquals(1, mistakeDao.getMistakeCountByProfile("child_b"))
+
+            val cacheDao = db.dailyCacheDao()
+            val cacheEntity = DailyCacheEntity("default_2026-12-09_1", "[{\"id\":\"Q1\"}]", "AI-1年级", now)
+            cacheDao.upsert(cacheEntity)
+            val loaded = cacheDao.getByKey("default_2026-12-09_1")
+            assertNotNull(loaded)
+            assertEquals("AI-1年级", loaded?.sourceLabel)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `test WebDavSyncService URL builder and UpdateCheckerService version comparator`() {
+        val dav = WebDavSyncService()
+        assertEquals(
+            "https://nas.example.com:5006/dav/brain_adventure_island_backup.json",
+            dav.buildRemoteFileUrl("https://nas.example.com:5006/dav/", "brain_adventure_island_backup.json")
+        )
+        assertEquals(
+            "https://dav.jianguoyun.com/dav/custom.json",
+            dav.buildRemoteFileUrl("https://dav.jianguoyun.com/dav/custom.json", "ignored.json")
+        )
+
+        val updater = UpdateCheckerService()
+        assertTrue(updater.isNewerVersion("v1.2.0", "1.1.15"))
+        assertTrue(updater.isNewerVersion("v1.1.16", "1.1.15"))
+        assertFalse(updater.isNewerVersion("v1.1.15", "1.1.15"))
+        assertFalse(updater.isNewerVersion("v1.0.9", "1.1.15"))
+    }
+
+    @Test
+    fun `test AiTutorService Vision OCR and Daily Question List JSON parsers`() {
+        val service = AiTutorService()
+        val ocrJson = """
+            <think>分析图片内容</think>
+            ```json
+            {"subject":"数学","questionText":"一个长方形长8厘米、宽5厘米，周长是多少？","correctAnswer":"26厘米","studentWrongAnswer":"13厘米","explanation":"(8+5)×2=26厘米"}
+            ```
+        """.trimIndent()
+        val ocr = service.parseRecognizedMistakeJson(ocrJson)
+        assertNotNull(ocr)
+        assertEquals(Subject.MATH, ocr?.subject)
+        assertEquals("26厘米", ocr?.correctAnswer)
+
+        val dailyJson = """
+            [
+              {"subject":"CHINESE","title":"古诗赏析","questionText":"《静夜思》的作者是谁？","options":["李白","杜甫","白居易","王维"],"correctOptionIndex":0,"hint1":"诗仙","hint2":"唐代浪漫主义诗人","hint3":"唐代李白所作"},
+              {"subject":"MATH","title":"乘法练习","questionText":"9 × 8 = ?","options":["64","72","81","63"],"correctOptionIndex":1,"hint1":"九的口诀","hint2":"比80少8","hint3":"八九七十二"}
+            ]
+        """.trimIndent()
+        val dailyQs = service.parseQuestionListJson(dailyJson, grade = 2)
+        assertEquals(2, dailyQs.size)
+        assertEquals(Subject.CHINESE, dailyQs[0].subject)
+        assertEquals(1, dailyQs[1].correctOptionIndex)
+
+        val serialized = service.serializeQuestionsToJson(dailyQs)
+        val deserialized = service.deserializeQuestionsFromJson(serialized)
+        assertEquals(2, deserialized.size)
+        assertEquals(dailyQs[0].questionText, deserialized[0].questionText)
+    }
+
+    @Test
+    fun `test DynamicQuestionEngine and InteractiveTrainingBanks across Grades 1 to 6`() {
+        val rng = kotlin.random.Random(999L)
+        for (g in 1..6) {
+            val mathQs = DynamicQuestionEngine.generateUnlimitedPracticeSet(g, Subject.MATH, count = 5, rng = rng)
+            assertEquals(5, mathQs.size)
+            mathQs.forEach { q ->
+                assertEquals(4, q.options.size)
+                assertEquals(4, q.options.distinct().size)
+                assertTrue(q.correctOptionIndex in 0..3)
+                assertTrue(q.eliminatedOptionIndices.none { it == q.correctOptionIndex })
+                assertTrue(q.hint1Knowledge.isNotBlank() && q.hint3DetailedSolution.isNotBlank())
+            }
+            assertTrue(WordScrambleBank.getItems(g).size >= 3)
+            assertTrue(PoetryBlankBank.getItems(g).size >= 3)
+        }
+        assertEquals(100, evaluateSpeechSimilarity("apple", "Apple!"))
+        assertTrue(evaluateSpeechSimilarity("library", "libary") >= 75)
+        assertTrue(evaluateSpeechSimilarity("apple", "banana") < 50)
+    }
+
+    @Test
+    fun `test MainViewModel encrypts stored credentials and tracks daily studied minutes and WebDAV config`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = MainViewModel(app)
+
+        vm.updateAiConfig(AiConfig(apiKey = "sk-plain-check-123"))
+        val metaPrefs = app.getSharedPreferences("quest_profiles_meta", Context.MODE_PRIVATE)
+        val rawStoredAiKey = metaPrefs.getString("ai_api_key", "") ?: ""
+        assertFalse(rawStoredAiKey.contains("sk-plain-check-123"))
+        assertEquals("sk-plain-check-123", vm.aiConfig.value.apiKey)
+
+        vm.updateWebDavConfig(WebDavConfig("https://nas.example.com/dav", "parent", "dav_secret_99"))
+        val rawStoredDavPass = metaPrefs.getString("webdav_pass", "") ?: ""
+        assertFalse(rawStoredDavPass.contains("dav_secret_99"))
+        assertEquals("dav_secret_99", vm.webDavConfig.value.password)
+
+        val beforeMins = vm.todayStudiedMinutes.value
+        vm.addStudiedMinutes(5)
+        assertEquals(beforeMins + 5, vm.todayStudiedMinutes.value)
     }
 }
 

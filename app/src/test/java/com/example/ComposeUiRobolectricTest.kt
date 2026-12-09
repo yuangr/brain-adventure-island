@@ -1,0 +1,175 @@
+package com.example
+
+import android.content.Context
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.AiTutorService
+import com.example.data.QuestionRepository
+import com.example.model.AiConfig
+import com.example.model.ChildProfile
+import com.example.model.Mascot
+import com.example.model.ParentSettings
+import com.example.model.StageInfo
+import com.example.model.Subject
+import com.example.ui.components.AiConfigDialog
+import com.example.ui.components.ParentCenterDialog
+import com.example.ui.screens.QuizScreen
+import com.example.ui.theme.MyApplicationTheme
+import com.example.util.SoundPlayer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ComposeUiRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `QuizScreen toggles ScratchpadOverlay and submits answer`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val soundPlayer = SoundPlayer(context)
+        try {
+            val stage = StageInfo(1, Subject.MATH, 1, "数学第一关", "测试", isUnlocked = true)
+            val questions = QuestionRepository.getQuestions(1, Subject.MATH, 1).take(2)
+            var evaluatedCount = 0
+
+            composeRule.setContent {
+                MyApplicationTheme {
+                    QuizScreen(
+                        stageInfo = stage,
+                        questions = questions,
+                        mascot = Mascot(),
+                        soundPlayer = soundPlayer,
+                        onSaveResult = { _, _, _ -> },
+                        onRecordMistake = {},
+                        onUseHintProgress = {},
+                        onOpenBonusChest = { 30 },
+                        onExitQuiz = {},
+                        onAnswerEvaluated = { evaluatedCount++ }
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("question_card").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_toggle_scratchpad").performClick()
+            composeRule.onNodeWithTag("scratchpad_overlay").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_close_scratchpad").performClick()
+            composeRule.onNodeWithTag("scratchpad_overlay").assertDoesNotExist()
+
+            composeRule.onNodeWithTag("option_card_0").performClick()
+            composeRule.onNodeWithTag("submit_answer_button").performClick()
+            composeRule.waitForIdle()
+            assertEquals(1, evaluatedCount)
+        } finally {
+            soundPlayer.release()
+        }
+    }
+
+    @Test
+    fun `AiConfigDialog switches presets and saves config`() {
+        var savedConfig: AiConfig? = null
+        val service = AiTutorService()
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                AiConfigDialog(
+                    currentConfig = AiConfig(),
+                    aiTutorService = service,
+                    onSaveConfig = { savedConfig = it },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("ai_config_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("ai_preset_gemini").performClick()
+        composeRule.onNodeWithText("https://generativelanguage.googleapis.com", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_save_ai_config").performClick()
+
+        assertNotNull(savedConfig)
+        assertEquals("gemini", savedConfig?.presetId)
+    }
+
+    @Test
+    fun `ParentCenterDialog rejects wrong answer and unlocks on dynamic challenge solution`() {
+        val profile = ChildProfile("default", "默认小档案", "🐰", 1)
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                ParentCenterDialog(
+                    profiles = listOf(profile),
+                    activeProfile = profile,
+                    parentSettings = ParentSettings(),
+                    weeklyReportText = "周报测试",
+                    onSwitchProfile = {},
+                    onCreateProfile = { _, _, _ -> },
+                    onUpdateParentSettings = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        val challengeText = composeRule
+            .onAllNodesWithText("请计算：", substring = true)[0]
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.Text]
+            .joinToString("") { it.text }
+
+        // Extract expression between "请计算：" and "= ？"
+        val expr = challengeText.substringAfter("请计算：").substringBefore("=").trim()
+        val tokens = expr.split(" ")
+        val answer = when (tokens.size) {
+            3 -> tokens[0].toInt() * tokens[2].toInt()
+            5 -> {
+                val prod = tokens[0].toInt() * tokens[2].toInt()
+                val third = tokens[4].toInt()
+                if (tokens[3] == "+") prod + third else prod - third
+            }
+            else -> error("Unexpected challenge text: $challengeText")
+        }
+
+        // First try wrong answer
+        composeRule.onNodeWithText("输入计算结果").performTextInput("0")
+        composeRule.onNodeWithText("验证进入").performClick()
+        composeRule.onNodeWithText("答案不对哦，请家长重新核对后再试").assertIsDisplayed()
+
+        // Replace with computed correct answer and unlock
+        composeRule.onNodeWithText("验证进入").performClick() // ensure focus stays predictable
+        composeRule.onNodeWithText("🔄 换一题").performClick()
+        val refreshedText = composeRule
+            .onAllNodesWithText("请计算：", substring = true)[0]
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.Text]
+            .joinToString("") { it.text }
+        val expr2 = refreshedText.substringAfter("请计算：").substringBefore("=").trim()
+        val tokens2 = expr2.split(" ")
+        val answer2 = when (tokens2.size) {
+            3 -> tokens2[0].toInt() * tokens2[2].toInt()
+            5 -> {
+                val prod = tokens2[0].toInt() * tokens2[2].toInt()
+                val third = tokens2[4].toInt()
+                if (tokens2[3] == "+") prod + third else prod - third
+            }
+            else -> error("Unexpected challenge text: $refreshedText")
+        }
+        assertTrue(answer >= 0 && answer2 >= 0)
+        composeRule.onNodeWithText("输入计算结果").performTextInput(answer2.toString())
+        composeRule.onNodeWithText("验证进入").performClick()
+        composeRule.onNodeWithText("🧒 多孩学习档案切换").assertIsDisplayed()
+    }
+}

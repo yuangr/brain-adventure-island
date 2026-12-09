@@ -381,16 +381,34 @@ class SoundPlayer(private val context: Context) {
             }
         }
 
+        // Apply gentle 1-pole low-pass warmth + subtle slapback reverb tail + seamless loop crossfade
+        var lpState = 0.0
+        val delaySamples = (sampleRate * 0.11).toInt().coerceAtLeast(1)
+        val processed = DoubleArray(totalSamples)
+        for (i in 0 until totalSamples) {
+            val dry = mix[i]
+            lpState += 0.34 * (dry - lpState)
+            val delayed = if (i >= delaySamples) mix[i - delaySamples] * 0.18 else mix[totalSamples + i - delaySamples] * 0.12
+            processed[i] = lpState * 0.90 + delayed
+        }
+        val fadeSamples = minOf(512, totalSamples / 16)
+        for (i in 0 until fadeSamples) {
+            val w = i.toDouble() / fadeSamples
+            val tailIdx = totalSamples - fadeSamples + i
+            val blended = processed[i] * w + processed[tailIdx] * (1.0 - w)
+            processed[i] = blended
+        }
+
         // Normalize to comfortable non-clipping 16-bit PCM
         var peak = 0.001
-        for (v in mix) {
+        for (v in processed) {
             val av = abs(v)
             if (av > peak) peak = av
         }
         val gain = (0.55 / peak).coerceAtMost(0.75)
         val buffer = ShortArray(totalSamples)
         for (i in 0 until totalSamples) {
-            buffer[i] = (mix[i] * gain * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+            buffer[i] = (processed[i] * gain * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
         }
         return buffer
     }

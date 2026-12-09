@@ -1,5 +1,7 @@
 package com.example.data
 
+import android.graphics.Bitmap
+import android.util.Base64
 import com.example.model.AiConfig
 import com.example.model.AiProtocol
 import com.example.model.AiProviderPreset
@@ -14,9 +16,18 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
+
+data class RecognizedMistake(
+    val subject: Subject,
+    val questionText: String,
+    val correctAnswer: String,
+    val studentWrongAnswer: String,
+    val explanation: String
+)
 
 class AiTutorService {
 
@@ -378,6 +389,367 @@ class AiTutorService {
             )
         } catch (_: Exception) {
             null
+        }
+    }
+
+    fun parseRecognizedMistakeJson(rawText: String): RecognizedMistake? {
+        return try {
+            val withoutThink = rawText.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+            val stripped = withoutThink.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            val first = stripped.indexOf('{')
+            val last = stripped.lastIndexOf('}')
+            if (first < 0 || last <= first) return null
+            val obj = JSONObject(stripped.substring(first, last + 1))
+            val subjRaw = obj.optString("subject", "数学").trim()
+            val subject = when {
+                subjRaw.contains("语") || subjRaw.equals("CHINESE", ignoreCase = true) -> Subject.CHINESE
+                subjRaw.contains("英") || subjRaw.equals("ENGLISH", ignoreCase = true) -> Subject.ENGLISH
+                else -> Subject.MATH
+            }
+            val qText = obj.optString("questionText").trim()
+            val correct = obj.optString("correctAnswer").trim()
+            if (qText.isBlank() || correct.isBlank()) return null
+            RecognizedMistake(
+                subject = subject,
+                questionText = qText,
+                correctAnswer = correct,
+                studentWrongAnswer = obj.optString("studentWrongAnswer").trim(),
+                explanation = obj.optString("explanation").trim()
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun recognizeMistakeFromBitmap(bitmap: Bitmap): Result<RecognizedMistake> = withContext(Dispatchers.IO) {
+        val cfg = activeConfig
+        if (!cfg.isConfigured) {
+            return@withContext Result.failure(IllegalStateException("请先在「家长中心 → AI 接口设置」配置支持视觉识图的模型与 API Key"))
+        }
+        try {
+            val maxDim = 1024
+            val scaled = if (bitmap.width > maxDim || bitmap.height > maxDim) {
+                val scale = minOf(maxDim.toFloat() / bitmap.width, maxDim.toFloat() / bitmap.height)
+                Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+            } else {
+                bitmap
+            }
+            val baos = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+            val base64Img = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+
+            val prompt = """
+                你是小学作业错题识别助手。请仔细识别图片中的题目与答题情况，严格输出纯JSON（不要markdown代码块）：
+                {"subject":"数学或语文或英语","questionText":"完整题目文字","correctAnswer":"正确答案","studentWrongAnswer":"若图中有手写错答则提取否则留空","explanation":"面向小学生的清晰解析"}
+            """.trimIndent()
+
+            val rawReply = when (cfg.protocol) {
+                AiProtocol.OPENAI_COMPATIBLE -> callOpenAiVision(cfg, prompt, base64Img)
+                AiProtocol.GEMINI -> callGeminiVision(cfg, prompt, base64Img)
+                AiProtocol.ANTHROPIC -> callAnthropicVision(cfg, prompt, base64Img)
+            } ?: return@withContext Result.failure(IllegalStateException("AI 视觉识别返回为空或当前模型不支持图片输入"))
+
+            val parsed = parseRecognizedMistakeJson(rawReply)
+                ?: return@withContext Result.failure(IllegalStateException("未能从 AI 回复中解析出题目，请确保拍照清晰"))
+            Result.success(parsed)
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("AI 拍照识题失败：${e.message ?: "请检查网络或切换支持多模态的模型"}"))
+        }
+    }
+
+    private fun callOpenAiVision(config: AiConfig, prompt: String, base64Jpeg: String): String? {
+        val base = normalizeBaseUrl(config.baseUrl)
+        val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+        val modelName = config.model.trim().ifBlank { "gpt-4o-mini" }
+
+        val contentArr = JSONArray().apply {
+            put(JSONObject().put("type", "text").put("text", prompt))
+            put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$base64Jpeg")))
+        }
+        val bodyJson = JSONObject().apply {
+            put("model", modelName)
+            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
+        }
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer ${config.apiKey.trim()}")
+            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val root = JSONObject(resp.body?.string().orEmpty())
+            return root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")
+        }
+    }
+
+    private fun callGeminiVision(config: AiConfig, prompt: String, base64Jpeg: String): String? {
+        val base = normalizeBaseUrl(config.baseUrl).ifBlank { AiProviderPreset.GEMINI.defaultBaseUrl }
+        val cleanModel = config.model.trim().removePrefix("models/").ifBlank { "gemini-2.5-flash" }
+        val encodedKey = URLEncoder.encode(config.apiKey.trim(), "UTF-8")
+        val url = if (base.contains("/v1beta") || base.endsWith("/v1")) {
+            "$base/models/$cleanModel:generateContent?key=$encodedKey"
+        } else {
+            "$base/v1beta/models/$cleanModel:generateContent?key=$encodedKey"
+        }
+        val parts = JSONArray().apply {
+            put(JSONObject().put("text", prompt))
+            put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", base64Jpeg)))
+        }
+        val bodyJson = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts)))
+        val req = Request.Builder()
+            .url(url)
+            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val root = JSONObject(resp.body?.string().orEmpty())
+            return root.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
+                ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text")
+        }
+    }
+
+    private fun callAnthropicVision(config: AiConfig, prompt: String, base64Jpeg: String): String? {
+        val base = normalizeBaseUrl(config.baseUrl)
+        val url = if (base.endsWith("/v1")) "$base/messages" else "$base/v1/messages"
+        val modelName = config.model.trim().ifBlank { AiProviderPreset.ANTHROPIC.defaultModel }
+        val contentArr = JSONArray().apply {
+            put(JSONObject().put("type", "image").put("source", JSONObject().apply {
+                put("type", "base64")
+                put("media_type", "image/jpeg")
+                put("data", base64Jpeg)
+            }))
+            put(JSONObject().put("type", "text").put("text", prompt))
+        }
+        val bodyJson = JSONObject().apply {
+            put("model", modelName)
+            put("max_tokens", 1024)
+            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
+        }
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", config.apiKey.trim())
+            .addHeader("anthropic-version", "2023-06-01")
+            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val root = JSONObject(resp.body?.string().orEmpty())
+            val arr = root.optJSONArray("content") ?: return null
+            return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                .firstOrNull { it.optString("type") == "text" }?.optString("text")
+        }
+    }
+
+    fun parseQuestionListJson(rawText: String, grade: Int): List<Question> {
+        return try {
+            val withoutThink = rawText.replace(Regex("<think>[\\s\\S]*?</think>"), "").trim()
+            val stripped = withoutThink.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            val firstBracket = stripped.indexOf('[')
+            val lastBracket = stripped.lastIndexOf(']')
+            if (firstBracket < 0 || lastBracket <= firstBracket) return emptyList()
+            val arr = JSONArray(stripped.substring(firstBracket, lastBracket + 1))
+            val result = mutableListOf<Question>()
+            val ts = System.currentTimeMillis()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val optsArr = obj.optJSONArray("options") ?: continue
+                if (optsArr.length() != 4) continue
+                val opts = (0 until 4).map { optsArr.getString(it) }
+                val correctIdx = obj.optInt("correctOptionIndex", 0).coerceIn(0, 3)
+                val subjRaw = obj.optString("subject", "MATH").uppercase()
+                val subject = when {
+                    subjRaw.contains("CHI") || subjRaw.contains("语") -> Subject.CHINESE
+                    subjRaw.contains("ENG") || subjRaw.contains("英") -> Subject.ENGLISH
+                    else -> Subject.MATH
+                }
+                val qText = obj.optString("questionText").trim()
+                if (qText.isBlank()) continue
+                val elim = (0..3).filter { it != correctIdx }.take(2)
+                result.add(
+                    Question(
+                        id = "AI_DAILY_G${grade}_${i}_$ts",
+                        grade = grade.coerceIn(1, 6),
+                        subject = subject,
+                        levelNumber = 1,
+                        title = obj.optString("title", "AI 每日定制题"),
+                        textbookSource = "🤖 AI 每日智能命题 · ${grade}年级",
+                        questionText = qText,
+                        options = opts,
+                        correctOptionIndex = correctIdx,
+                        hint1Knowledge = obj.optString("hint1", "结合课本核心知识点仔细审题。"),
+                        hint2Clue = obj.optString("hint2", "先排除两个明显不合理的干扰项。"),
+                        eliminatedOptionIndices = elim,
+                        hint3DetailedSolution = obj.optString("hint3", "答案是：${opts[correctIdx]}。")
+                    )
+                )
+            }
+            result
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun serializeQuestionsToJson(questions: List<Question>): String {
+        val arr = JSONArray()
+        questions.forEach { q ->
+            arr.put(JSONObject().apply {
+                put("id", q.id)
+                put("grade", q.grade)
+                put("subject", q.subject.name)
+                put("title", q.title)
+                put("textbookSource", q.textbookSource)
+                put("questionText", q.questionText)
+                put("options", JSONArray(q.options))
+                put("correctOptionIndex", q.correctOptionIndex)
+                put("hint1Knowledge", q.hint1Knowledge)
+                put("hint2Clue", q.hint2Clue)
+                put("eliminatedOptionIndices", JSONArray(q.eliminatedOptionIndices))
+                put("hint3DetailedSolution", q.hint3DetailedSolution)
+            })
+        }
+        return arr.toString()
+    }
+
+    fun deserializeQuestionsFromJson(json: String): List<Question> {
+        return try {
+            val arr = JSONArray(json)
+            val list = mutableListOf<Question>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val optsArr = o.optJSONArray("options") ?: continue
+                val opts = (0 until optsArr.length()).map { optsArr.getString(it) }
+                if (opts.size < 2) continue
+                val cIdx = o.optInt("correctOptionIndex", 0).coerceIn(0, opts.lastIndex)
+                val elimArr = o.optJSONArray("eliminatedOptionIndices")
+                val elim = if (elimArr != null) {
+                    (0 until elimArr.length()).map { elimArr.getInt(it) }.filter { it in opts.indices && it != cIdx }
+                } else {
+                    opts.indices.filter { it != cIdx }.take(2)
+                }
+                val subj = try {
+                    Subject.valueOf(o.optString("subject", "MATH"))
+                } catch (_: Exception) {
+                    Subject.MATH
+                }
+                list.add(
+                    Question(
+                        id = o.optString("id", "CACHED_$i"),
+                        grade = o.optInt("grade", 1),
+                        subject = subj,
+                        levelNumber = 1,
+                        title = o.optString("title", "AI 每日定制题"),
+                        textbookSource = o.optString("textbookSource", "🤖 AI 每日智能命题"),
+                        questionText = o.optString("questionText"),
+                        options = opts,
+                        correctOptionIndex = cIdx,
+                        hint1Knowledge = o.optString("hint1Knowledge"),
+                        hint2Clue = o.optString("hint2Clue"),
+                        eliminatedOptionIndices = elim,
+                        hint3DetailedSolution = o.optString("hint3DetailedSolution")
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun generateDailyChallengeQuestions(
+        grade: Int,
+        weakTopics: List<String>
+    ): Result<List<Question>> = withContext(Dispatchers.IO) {
+        val cfg = activeConfig
+        if (!cfg.isConfigured) {
+            return@withContext Result.failure(IllegalStateException("请先在家长中心配置 AI 接口与 API Key"))
+        }
+        val weakNote = if (weakTopics.isNotEmpty()) "，重点围绕学生近期薄弱点：${weakTopics.take(3).joinToString("、")}" else ""
+        val prompt = """
+            请为中国小学${grade}年级学生设计6道每日综合挑战4选1单选题（语文2道、数学2道、英语2道）$weakNote。
+            严格输出JSON数组（不要markdown代码块），每个元素字段如下：
+            [{"subject":"CHINESE或MATH或ENGLISH","title":"短标题","questionText":"题干","options":["A","B","C","D"],"correctOptionIndex":0,"hint1":"知识点","hint2":"排除提示","hint3":"完整解析"}]
+        """.trimIndent()
+        try {
+            val rawReply = when (cfg.protocol) {
+                AiProtocol.OPENAI_COMPATIBLE -> callOpenAiText(cfg, prompt)
+                AiProtocol.GEMINI -> callGeminiText(cfg, prompt)
+                AiProtocol.ANTHROPIC -> callAnthropicText(cfg, prompt)
+            } ?: return@withContext Result.failure(IllegalStateException("AI 服务无响应或鉴权失败"))
+
+            val parsed = parseQuestionListJson(rawReply, grade)
+            if (parsed.isEmpty()) {
+                Result.failure(IllegalStateException("AI 返回格式异常，已保留本地每日题库"))
+            } else {
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("生成每日新题失败：${e.message ?: "网络异常"}"))
+        }
+    }
+
+    private fun callOpenAiText(config: AiConfig, prompt: String): String? {
+        val base = normalizeBaseUrl(config.baseUrl)
+        val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+        val modelName = config.model.trim().ifBlank { "gpt-4o-mini" }
+        val bodyJson = JSONObject().apply {
+            put("model", modelName)
+            put("temperature", 0.7)
+            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        }
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer ${config.apiKey.trim()}")
+            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val root = JSONObject(resp.body?.string().orEmpty())
+            return root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content")
+        }
+    }
+
+    private fun callGeminiText(config: AiConfig, prompt: String): String? {
+        val base = normalizeBaseUrl(config.baseUrl).ifBlank { AiProviderPreset.GEMINI.defaultBaseUrl }
+        val cleanModel = config.model.trim().removePrefix("models/").ifBlank { "gemini-2.5-flash" }
+        val encodedKey = URLEncoder.encode(config.apiKey.trim(), "UTF-8")
+        val url = if (base.contains("/v1beta") || base.endsWith("/v1")) {
+            "$base/models/$cleanModel:generateContent?key=$encodedKey"
+        } else {
+            "$base/v1beta/models/$cleanModel:generateContent?key=$encodedKey"
+        }
+        val bodyJson = JSONObject().put("contents", JSONArray().put(
+            JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+        ))
+        val req = Request.Builder().url(url).post(bodyJson.toString().toRequestBody("application/json".toMediaType())).build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val root = JSONObject(resp.body?.string().orEmpty())
+            return root.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
+                ?.optJSONArray("parts")?.optJSONObject(0)?.optString("text")
+        }
+    }
+
+    private fun callAnthropicText(config: AiConfig, prompt: String): String? {
+        val base = normalizeBaseUrl(config.baseUrl)
+        val url = if (base.endsWith("/v1")) "$base/messages" else "$base/v1/messages"
+        val modelName = config.model.trim().ifBlank { AiProviderPreset.ANTHROPIC.defaultModel }
+        val bodyJson = JSONObject().apply {
+            put("model", modelName)
+            put("max_tokens", 1800)
+            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        }
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", config.apiKey.trim())
+            .addHeader("anthropic-version", "2023-06-01")
+            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val root = JSONObject(resp.body?.string().orEmpty())
+            val arr = root.optJSONArray("content") ?: return null
+            return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                .firstOrNull { it.optString("type") == "text" }?.optString("text")
         }
     }
 

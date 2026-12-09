@@ -5,13 +5,18 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiTutorService
 import com.example.data.ProgressManager
+import com.example.data.UpdateCheckerService
+import com.example.data.WebDavConfig
+import com.example.data.WebDavSyncService
 import com.example.data.db.AppDatabase
+import com.example.data.db.DailyCacheEntity
 import com.example.data.db.QuestionDbRepository
 import com.example.model.AiConfig
 import com.example.model.AiProtocol
 import com.example.model.AiProviderPreset
 import com.example.model.ChildProfile
 import com.example.model.ParentSettings
+import com.example.util.CryptoHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,12 +24,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val appDatabase: AppDatabase = AppDatabase.getDatabase(application)
     val questionDbRepository = QuestionDbRepository(appDatabase.questionDao())
     val aiTutorService = AiTutorService()
+    val webDavSyncService = WebDavSyncService()
+    val updateCheckerService = UpdateCheckerService()
 
     private val metaPrefs = application.getSharedPreferences("quest_profiles_meta", Application.MODE_PRIVATE)
 
@@ -43,16 +53,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _aiConfig = MutableStateFlow(loadAiConfig())
     val aiConfig: StateFlow<AiConfig> = _aiConfig.asStateFlow()
 
+    private val _webDavConfig = MutableStateFlow(loadWebDavConfig())
+    val webDavConfig: StateFlow<WebDavConfig> = _webDavConfig.asStateFlow()
+
+    private val _todayStudiedMinutes = MutableStateFlow(loadTodayStudiedMinutes())
+    val todayStudiedMinutes: StateFlow<Int> = _todayStudiedMinutes.asStateFlow()
+
     init {
         aiTutorService.updateConfig(_aiConfig.value)
         viewModelScope.launch(Dispatchers.IO) {
             AppDatabase.populateDatabase(appDatabase.questionDao())
+            val today = todayDateStr()
+            val gradeNum = _progressManager.value.currentGrade.value.gradeNumber
+            val cacheKey = "${_activeProfile.value.id}_${today}_$gradeNum"
+            appDatabase.dailyCacheDao().getByKey(cacheKey)?.let { cached ->
+                val list = aiTutorService.deserializeQuestionsFromJson(cached.questionsJson)
+                if (list.isNotEmpty()) {
+                    _progressManager.value.setDailyChallengeQuestionsOverride(list)
+                }
+            }
         }
     }
 
     private fun createProgressManagerFor(profileId: String): ProgressManager {
         val prefsName = if (profileId == "default") "quest_learning_prefs" else "quest_learning_prefs_$profileId"
-        return ProgressManager(getApplication(), prefsName = prefsName, mistakeDao = appDatabase.mistakeDao())
+        return ProgressManager(
+            getApplication(),
+            prefsName = prefsName,
+            mistakeDao = appDatabase.mistakeDao(),
+            profileId = profileId
+        )
     }
 
     fun switchProfile(profileId: String) {
@@ -103,7 +133,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putString("ai_preset_id", finalConfig.presetId)
             .putString("ai_protocol", finalConfig.protocol.id)
             .putString("ai_base_url", finalConfig.baseUrl)
-            .putString("ai_api_key", finalConfig.apiKey)
+            .putString("ai_api_key", CryptoHelper.encrypt(finalConfig.apiKey))
             .putString("ai_model", finalConfig.model)
             .putString("ai_cached_models_json", modelsArr.toString())
             .apply()
@@ -115,7 +145,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val preset = AiProviderPreset.fromId(metaPrefs.getString("ai_preset_id", AiProviderPreset.DEEPSEEK.id))
         val protocol = AiProtocol.fromId(metaPrefs.getString("ai_protocol", preset.protocol.id))
         val baseUrl = metaPrefs.getString("ai_base_url", preset.defaultBaseUrl) ?: preset.defaultBaseUrl
-        val apiKey = metaPrefs.getString("ai_api_key", "") ?: ""
+        val rawStoredKey = metaPrefs.getString("ai_api_key", "") ?: ""
+        val apiKey = CryptoHelper.decrypt(rawStoredKey)
+        if (rawStoredKey.isNotEmpty() && !rawStoredKey.startsWith("enc_v1:") && !rawStoredKey.startsWith("local_v1:") && apiKey.isNotEmpty()) {
+            metaPrefs.edit().putString("ai_api_key", CryptoHelper.encrypt(apiKey)).apply()
+        }
         val model = metaPrefs.getString("ai_model", preset.defaultModel) ?: preset.defaultModel
         val cachedJson = metaPrefs.getString("ai_cached_models_json", null)
         val cachedModels = if (!cachedJson.isNullOrBlank()) {
@@ -313,6 +347,93 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (list.isEmpty()) defaultList else list
         } catch (_: Exception) {
             defaultList
+        }
+    }
+
+    private fun todayDateStr(): String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+
+    private fun loadTodayStudiedMinutes(): Int {
+        val key = "studied_minutes_${todayDateStr()}"
+        return metaPrefs.getInt(key, 0)
+    }
+
+    fun addStudiedMinutes(delta: Int = 1) {
+        val key = "studied_minutes_${todayDateStr()}"
+        val updated = (_todayStudiedMinutes.value + delta).coerceAtLeast(0)
+        metaPrefs.edit().putInt(key, updated).apply()
+        _todayStudiedMinutes.value = updated
+    }
+
+    fun updateWebDavConfig(config: WebDavConfig) {
+        val normalized = config.copy(
+            serverUrl = config.serverUrl.trim(),
+            username = config.username.trim(),
+            remoteFileName = config.remoteFileName.trim().ifBlank { "brain_adventure_island_backup.json" }
+        )
+        metaPrefs.edit()
+            .putString("webdav_url", normalized.serverUrl)
+            .putString("webdav_user", normalized.username)
+            .putString("webdav_pass", CryptoHelper.encrypt(normalized.password))
+            .putString("webdav_file", normalized.remoteFileName)
+            .putBoolean("webdav_auto", normalized.autoSyncEnabled)
+            .apply()
+        _webDavConfig.value = normalized
+    }
+
+    private fun loadWebDavConfig(): WebDavConfig {
+        val rawPass = metaPrefs.getString("webdav_pass", "") ?: ""
+        val pass = CryptoHelper.decrypt(rawPass)
+        return WebDavConfig(
+            serverUrl = metaPrefs.getString("webdav_url", "") ?: "",
+            username = metaPrefs.getString("webdav_user", "") ?: "",
+            password = pass,
+            remoteFileName = metaPrefs.getString("webdav_file", "brain_adventure_island_backup.json")
+                ?: "brain_adventure_island_backup.json",
+            autoSyncEnabled = metaPrefs.getBoolean("webdav_auto", false)
+        )
+    }
+
+    suspend fun syncUploadToWebDav(): Result<String> {
+        val cfg = _webDavConfig.value
+        val backupJson = exportAllBackupJson()
+        return webDavSyncService.uploadBackup(cfg, backupJson)
+    }
+
+    suspend fun syncRestoreFromWebDav(): Result<Int> {
+        val cfg = _webDavConfig.value
+        val dl = webDavSyncService.downloadBackup(cfg)
+        return dl.fold(
+            onSuccess = { json -> importAllBackupJson(json) },
+            onFailure = { err -> Result.failure(err) }
+        )
+    }
+
+    suspend fun loadOrGenerateAiDailyChallenge(forceRefresh: Boolean = false): Result<String> {
+        val today = todayDateStr()
+        val profile = _activeProfile.value
+        val pm = _progressManager.value
+        val gradeNum = pm.currentGrade.value.gradeNumber
+        val cacheKey = "${profile.id}_${today}_$gradeNum"
+        val dao = appDatabase.dailyCacheDao()
+
+        if (!forceRefresh) {
+            val cached = dao.getByKey(cacheKey)
+            if (cached != null) {
+                val restored = aiTutorService.deserializeQuestionsFromJson(cached.questionsJson)
+                if (restored.isNotEmpty()) {
+                    pm.setDailyChallengeQuestionsOverride(restored)
+                    return Result.success("已加载今日缓存的 ${restored.size} 道 AI 专属新题")
+                }
+            }
+        }
+
+        val weakTopics = pm.mistakes.value.filter { !it.isResolved }.map { it.subject.displayName + ":" + it.textbookSource }.distinct()
+        val genRes = aiTutorService.generateDailyChallengeQuestions(gradeNum, weakTopics)
+        return genRes.map { questions ->
+            val json = aiTutorService.serializeQuestionsToJson(questions)
+            dao.upsert(DailyCacheEntity(cacheKey, json, "AI-${gradeNum}年级", System.currentTimeMillis()))
+            pm.setDailyChallengeQuestionsOverride(questions)
+            "🤖 已为 ${gradeNum} 年级生成 ${questions.size} 道今日全新 AI 挑战题！"
         }
     }
 }

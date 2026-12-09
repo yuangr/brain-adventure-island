@@ -1,6 +1,7 @@
 package com.example
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -32,6 +33,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -44,18 +46,22 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.DynamicQuestionEngine
 import com.example.data.QuestionRepository
 import com.example.data.db.toDomainModel
 import com.example.model.AiProviderPreset
+import com.example.model.Question
 import com.example.model.StageInfo
 import com.example.ui.components.AchievementUnlockDialog
 import com.example.ui.components.AiConfigDialog
 import com.example.ui.components.DailyCheckInDialog
+import com.example.ui.components.DailyLimitLockDialog
 import com.example.ui.components.EyeCareReminderDialog
 import com.example.ui.components.ParentCenterDialog
 import com.example.ui.screens.BadgeScreen
 import com.example.ui.screens.DailyChallengeScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.InteractiveTrainingScreen
 import com.example.ui.screens.MatchingGameScreen
 import com.example.ui.screens.MathBlitzScreen
 import com.example.ui.screens.MistakesScreen
@@ -69,6 +75,7 @@ import com.example.util.SoundPlayer
 import com.example.util.TtsHelper
 import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 enum class MainTab(val title: String, val iconEmoji: String) {
@@ -100,6 +107,9 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
     val activeProfile by mainViewModel.activeProfile.collectAsState()
     val parentSettings by mainViewModel.parentSettings.collectAsState()
     val aiConfig by mainViewModel.aiConfig.collectAsState()
+    val webDavConfig by mainViewModel.webDavConfig.collectAsState()
+    val todayStudiedMinutes by mainViewModel.todayStudiedMinutes.collectAsState()
+    val scope = rememberCoroutineScope()
     val soundPlayer = remember { SoundPlayer(context) }
     val ttsHelper = remember { TtsHelper(context) }
     val questionDbRepository = mainViewModel.questionDbRepository
@@ -126,6 +136,7 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
     var isForeground by remember { mutableStateOf(true) }
     var studiedMinutes by remember { mutableIntStateOf(0) }
     var showEyeCareDialog by remember { mutableStateOf(false) }
+    var dailyLimitBypassedUntil by remember { mutableIntStateOf(0) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -151,12 +162,13 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
         }
     }
 
-    LaunchedEffect(parentSettings.eyeCareMinutes) {
-        if (parentSettings.eyeCareMinutes > 0) {
-            var elapsedSecs = 0
-            while (true) {
-                delay(60_000L)
-                if (isForeground) {
+    LaunchedEffect(parentSettings.eyeCareMinutes, parentSettings.dailyLimitMinutes) {
+        var elapsedSecs = 0
+        while (true) {
+            delay(60_000L)
+            if (isForeground) {
+                mainViewModel.addStudiedMinutes(1)
+                if (parentSettings.eyeCareMinutes > 0) {
                     elapsedSecs += 60
                     val mins = elapsedSecs / 60
                     if (mins >= parentSettings.eyeCareMinutes) {
@@ -178,6 +190,11 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
     var isDailyChallengeActive by remember { mutableStateOf(false) }
     var isMathBlitzActive by remember { mutableStateOf(false) }
     var isMatchingGameActive by remember { mutableStateOf(false) }
+    var isUnlimitedPracticeActive by remember { mutableStateOf(false) }
+    var unlimitedQuestions by remember { mutableStateOf<List<Question>>(emptyList()) }
+    var unlimitedRoundKey by remember { mutableIntStateOf(0) }
+    var isInteractiveTrainingActive by remember { mutableStateOf(false) }
+    var isRefreshingAiDaily by remember { mutableStateOf(false) }
 
     // Synchronize SoundPlayer & TtsHelper with persisted AudioSettings
     LaunchedEffect(audioSettings) {
@@ -194,6 +211,17 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
         EyeCareReminderDialog(
             minutesStudied = studiedMinutes,
             onContinue = { showEyeCareDialog = false }
+        )
+    }
+
+    val activeDailyLimit = maxOf(parentSettings.dailyLimitMinutes, dailyLimitBypassedUntil)
+    if (parentSettings.dailyLimitMinutes > 0 && todayStudiedMinutes >= activeDailyLimit && !showParentCenterDialog) {
+        DailyLimitLockDialog(
+            studiedMinutes = todayStudiedMinutes,
+            limitMinutes = parentSettings.dailyLimitMinutes,
+            onUnlockExtra15Minutes = {
+                dailyLimitBypassedUntil = todayStudiedMinutes + 15
+            }
         )
     }
 
@@ -225,7 +253,15 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
             aiConfigSummary = aiSummary,
             onOpenAiConfig = { showAiConfigDialog = true },
             onExportBackup = { mainViewModel.exportAllBackupJson() },
-            onImportBackup = { raw -> mainViewModel.importAllBackupJson(raw) }
+            onImportBackup = { raw -> mainViewModel.importAllBackupJson(raw) },
+            todayStudiedMinutes = todayStudiedMinutes,
+            webDavConfig = webDavConfig,
+            onSaveWebDavConfig = { cfg -> mainViewModel.updateWebDavConfig(cfg) },
+            onTestWebDav = { cfg -> mainViewModel.webDavSyncService.testConnection(cfg) },
+            onUploadWebDav = { mainViewModel.syncUploadToWebDav() },
+            onDownloadWebDav = { mainViewModel.syncRestoreFromWebDav() },
+            currentVersionName = BuildConfig.VERSION_NAME,
+            onCheckUpdate = { mainViewModel.updateCheckerService.checkLatestRelease(BuildConfig.VERSION_NAME) }
         )
     }
 
@@ -383,6 +419,79 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
         return
     }
 
+    // If currently in Unlimited Dynamic Practice Mode
+    if (isUnlimitedPracticeActive) {
+        val dynStage = StageInfo(
+            grade = currentGrade.gradeNumber,
+            subject = currentSubject,
+            levelNumber = 1,
+            title = "♾️ 无限动态刷题 · 第${unlimitedRoundKey + 1}组",
+            description = "${currentGrade.displayName}${currentSubject.displayName}实时出题训练",
+            isUnlocked = true
+        )
+        key(unlimitedRoundKey, currentGrade, currentSubject) {
+            QuizScreen(
+                stageInfo = dynStage,
+                questions = unlimitedQuestions,
+                mascot = mascot,
+                soundPlayer = soundPlayer,
+                consecutiveStreak = consecutiveStreak,
+                onAnswerEvaluated = { isCorrect ->
+                    progressManager.recordAnswerResult(isCorrect)
+                },
+                onSaveResult = { _, earnedCoins, earnedExp ->
+                    progressManager.addCoins(earnedCoins)
+                    progressManager.addMascotExp(earnedExp)
+                },
+                onRecordMistake = { mistake ->
+                    progressManager.recordMistake(mistake)
+                },
+                onUseHintProgress = {
+                    progressManager.updateBadgeProgress("use_hint", 1)
+                },
+                onOpenBonusChest = {
+                    val bonus = Random.nextInt(25, 65)
+                    progressManager.addCoins(bonus)
+                    bonus
+                },
+                onExitQuiz = {
+                    ttsHelper.stop()
+                    isUnlimitedPracticeActive = false
+                },
+                onNextStage = {
+                    unlimitedRoundKey += 1
+                    unlimitedQuestions = DynamicQuestionEngine.generateUnlimitedPracticeSet(
+                        currentGrade.gradeNumber,
+                        currentSubject,
+                        count = 5
+                    )
+                },
+                ttsHelper = ttsHelper,
+                powerUpCounts = powerUpCounts,
+                onUsePowerUp = { type -> progressManager.consumePowerUp(type) }
+            )
+        }
+        return
+    }
+
+    // If currently in Interactive English Spelling/Speech & Chinese Poetry/Dictation
+    if (isInteractiveTrainingActive) {
+        InteractiveTrainingScreen(
+            grade = currentGrade,
+            soundPlayer = soundPlayer,
+            ttsHelper = ttsHelper,
+            onCompleteReward = { c, e ->
+                progressManager.addCoins(c)
+                progressManager.addMascotExp(e)
+            },
+            onExit = {
+                ttsHelper.stop()
+                isInteractiveTrainingActive = false
+            }
+        )
+        return
+    }
+
     // Secondary tab BackHandler
     if (activeTab != MainTab.HOME) {
         BackHandler {
@@ -468,7 +577,33 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
                         dueMistakesCount = progressManager.getDueMistakesCount(),
                         onNavigateToMistakes = { activeTab = MainTab.MISTAKES },
                         activeProfile = activeProfile,
-                        onOpenParentCenter = { showParentCenterDialog = true }
+                        onOpenParentCenter = { showParentCenterDialog = true },
+                        onStartUnlimitedPractice = {
+                            unlimitedQuestions = DynamicQuestionEngine.generateUnlimitedPracticeSet(
+                                currentGrade.gradeNumber,
+                                currentSubject,
+                                count = 5
+                            )
+                            unlimitedRoundKey += 1
+                            isUnlimitedPracticeActive = true
+                        },
+                        onStartInteractiveTraining = {
+                            isInteractiveTrainingActive = true
+                        },
+                        onRefreshAiDailyChallenge = if (aiConfig.isConfigured) {
+                            {
+                                if (!isRefreshingAiDaily) {
+                                    isRefreshingAiDaily = true
+                                    scope.launch {
+                                        val res = mainViewModel.loadOrGenerateAiDailyChallenge(forceRefresh = true)
+                                        isRefreshingAiDaily = false
+                                        val tip = res.getOrElse { it.message ?: "生成失败，已保留本地题库" }
+                                        Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        } else null,
+                        isRefreshingAiDaily = isRefreshingAiDaily
                     )
                 }
                 MainTab.STATS -> {

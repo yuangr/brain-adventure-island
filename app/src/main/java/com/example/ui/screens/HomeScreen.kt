@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -89,7 +90,11 @@ fun HomeScreen(
     dueMistakesCount: Int = 0,
     onNavigateToMistakes: () -> Unit = {},
     activeProfile: ChildProfile? = null,
-    onOpenParentCenter: () -> Unit = {}
+    onOpenParentCenter: () -> Unit = {},
+    onStartUnlimitedPractice: () -> Unit = {},
+    onStartInteractiveTraining: () -> Unit = {},
+    onRefreshAiDailyChallenge: (() -> Unit)? = null,
+    isRefreshingAiDaily: Boolean = false
 ) {
     var showGradeDialog by remember { mutableStateOf(false) }
     var selectedInspectBadge by remember { mutableStateOf<AchievementBadge?>(null) }
@@ -341,12 +346,35 @@ fun HomeScreen(
                                 color = if (dailyTask.rewardItem.isOwned) Color(0xFF2E7D32) else Color(0xFFE65100)
                             )
                         }
+
+                        if (onRefreshAiDailyChallenge != null && !dailyTask.isCompleted) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(SecondarySky.copy(alpha = 0.14f))
+                                        .clickable(enabled = !isRefreshingAiDaily) { onRefreshAiDailyChallenge() }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (isRefreshingAiDaily) "🤖 正在用 AI 生成今日新题..." else "🤖 AI 动态换今日新题",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SecondarySky
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            // Fun Training Camp: Math Blitz & Matching Game
+            // Fun Training Camp Row 1: Math Blitz & Matching Game
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -386,6 +414,55 @@ fun HomeScreen(
                             text = "古诗名句 & 英语词汇配对",
                             fontSize = 10.sp,
                             color = Color(0xFF4A148C)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Fun Training Camp Row 2: Unlimited Dynamic Drill & Interactive Spelling/Speech/Poetry
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF81C784)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onStartUnlimitedPractice() }
+                        .testTag("card_unlimited_practice")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(text = "♾️ 无限动态刷题", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "${currentGrade.displayName}${currentSubject.displayName}不重样训练",
+                            fontSize = 10.sp,
+                            color = Color(0xFF1B5E20)
+                        )
+                    }
+                }
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFFB74D)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onStartInteractiveTraining() }
+                        .testTag("card_interactive_training")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(text = "🎙️ 听写拼词训练", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE65100))
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "英语拼词跟读 & 古诗听写",
+                            fontSize = 10.sp,
+                            color = Color(0xFFBF360C)
                         )
                     }
                 }
@@ -667,133 +744,162 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(8.dp))
         }
 
-        // Stage Cards Path
-        itemsIndexed(stages) { index, stage ->
-            val isUnlocked = stage.isUnlocked
-            val stars = stage.stars
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-            ) {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isUnlocked) Color.White else Color(0xFFF7F7F7)
-                    ),
-                    border = androidx.compose.foundation.BorderStroke(
-                        if (isUnlocked) 1.5.dp else 1.dp,
-                        if (isUnlocked) PrimarySun.copy(alpha = 0.4f) else Color(0xFFE0E0E0)
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = if (isUnlocked) 3.dp else 0.dp),
+        // Stage Cards Path (2-column adaptive layout on tablets/landscape)
+        val isWideHome = LocalConfiguration.current.screenWidthDp >= 600
+        if (isWideHome) {
+            items(stages.chunked(2)) { rowStages ->
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = isUnlocked) { onStartStage(stage) }
-                        .testTag("stage_card_${stage.levelNumber}")
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Level Number / Status Badge
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isUnlocked) {
-                                        Brush.linearGradient(listOf(JoyYellow, PrimarySun))
-                                    } else {
-                                        Brush.linearGradient(listOf(Color(0xFFE0E0E0), Color(0xFFBDBDBD)))
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isUnlocked) {
-                                Text(
-                                    text = "${stage.levelNumber}",
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = "未解锁",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(14.dp))
-
-                        // Stage Info
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stage.title,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isUnlocked) MaterialTheme.colorScheme.onSurface else Color.Gray
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = stage.description,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            // Star rating
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                (1..3).forEach { starIdx ->
-                                    Icon(
-                                        imageVector = Icons.Default.Star,
-                                        contentDescription = null,
-                                        tint = if (starIdx <= stars) JoyYellow else Color(0xFFE0E0E0),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                if (stars > 0) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "$stars 星通过",
-                                        fontSize = 11.sp,
-                                        color = PrimarySun,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-
-                        // Play Arrow Button
-                        if (isUnlocked) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(PrimarySun.copy(alpha = 0.15f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "开始闯关",
-                                    tint = PrimarySun,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
+                    rowStages.forEach { stage ->
+                        StagePathCard(
+                            stage = stage,
+                            onStartStage = onStartStage,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (rowStages.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
+            }
+        } else {
+            itemsIndexed(stages) { _, stage ->
+                StagePathCard(
+                    stage = stage,
+                    onStartStage = onStartStage,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
             }
         }
 
         item {
             Spacer(modifier = Modifier.height(30.dp))
+        }
+    }
+}
+
+@Composable
+private fun StagePathCard(
+    stage: StageInfo,
+    onStartStage: (StageInfo) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isUnlocked = stage.isUnlocked
+    val stars = stage.stars
+    Column(modifier = modifier) {
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (isUnlocked) Color.White else Color(0xFFF7F7F7)
+            ),
+            border = androidx.compose.foundation.BorderStroke(
+                if (isUnlocked) 1.5.dp else 1.dp,
+                if (isUnlocked) PrimarySun.copy(alpha = 0.4f) else Color(0xFFE0E0E0)
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = if (isUnlocked) 3.dp else 0.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = isUnlocked) { onStartStage(stage) }
+                .testTag("stage_card_${stage.levelNumber}")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isUnlocked) {
+                                Brush.linearGradient(listOf(JoyYellow, PrimarySun))
+                            } else {
+                                Brush.linearGradient(listOf(Color(0xFFE0E0E0), Color(0xFFBDBDBD)))
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isUnlocked) {
+                        Text(
+                            text = "${stage.levelNumber}",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "未解锁",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stage.title,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isUnlocked) MaterialTheme.colorScheme.onSurface else Color.Gray
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stage.description,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        (1..3).forEach { starIdx ->
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = if (starIdx <= stars) JoyYellow else Color(0xFFE0E0E0),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (stars > 0) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "$stars 星通过",
+                                fontSize = 11.sp,
+                                color = PrimarySun,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                if (isUnlocked) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(PrimarySun.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "开始闯关",
+                            tint = PrimarySun,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }
