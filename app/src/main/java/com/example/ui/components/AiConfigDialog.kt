@@ -62,9 +62,26 @@ import com.example.ui.theme.SecondarySky
 import com.example.ui.theme.WrongRed
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiConfigDialog(
+    currentConfig: AiConfig,
+    aiTutorService: AiTutorService,
+    onSaveConfig: (AiConfig) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        AiConfigPanel(
+            currentConfig = currentConfig,
+            aiTutorService = aiTutorService,
+            onSaveConfig = onSaveConfig,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AiConfigPanel(
     currentConfig: AiConfig,
     aiTutorService: AiTutorService,
     onSaveConfig: (AiConfig) -> Unit,
@@ -89,16 +106,15 @@ fun AiConfigDialog(
         if (q.isEmpty()) availableModels else availableModels.filter { it.lowercase().contains(q) }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = Color.White,
-            shadowElevation = 10.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp)
-                .testTag("ai_config_dialog")
-        ) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = Color.White,
+        shadowElevation = 10.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(4.dp)
+            .testTag("ai_config_dialog")
+    ) {
             Column(
                 modifier = Modifier
                     .padding(18.dp)

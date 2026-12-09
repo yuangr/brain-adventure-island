@@ -19,8 +19,8 @@ import com.example.model.Mascot
 import com.example.model.ParentSettings
 import com.example.model.StageInfo
 import com.example.model.Subject
-import com.example.ui.components.AiConfigDialog
-import com.example.ui.components.ParentCenterDialog
+import com.example.ui.components.AiConfigPanel
+import com.example.ui.components.ParentCenterPanel
 import com.example.ui.screens.QuizScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.util.SoundPlayer
@@ -88,7 +88,7 @@ class ComposeUiRobolectricTest {
 
         composeRule.setContent {
             MyApplicationTheme {
-                AiConfigDialog(
+                AiConfigPanel(
                     currentConfig = AiConfig(),
                     aiTutorService = service,
                     onSaveConfig = { savedConfig = it },
@@ -113,7 +113,7 @@ class ComposeUiRobolectricTest {
 
         composeRule.setContent {
             MyApplicationTheme {
-                ParentCenterDialog(
+                ParentCenterPanel(
                     profiles = listOf(profile),
                     activeProfile = profile,
                     parentSettings = ParentSettings(),

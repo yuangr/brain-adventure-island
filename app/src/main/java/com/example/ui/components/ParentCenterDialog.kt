@@ -117,6 +117,55 @@ fun ParentCenterDialog(
     currentVersionName: String = "1.1",
     onCheckUpdate: (suspend () -> Result<UpdateCheckResult>)? = null
 ) {
+    Dialog(onDismissRequest = onDismiss) {
+        ParentCenterPanel(
+            profiles = profiles,
+            activeProfile = activeProfile,
+            parentSettings = parentSettings,
+            weeklyReportText = weeklyReportText,
+            onSwitchProfile = onSwitchProfile,
+            onCreateProfile = onCreateProfile,
+            onUpdateParentSettings = onUpdateParentSettings,
+            onDismiss = onDismiss,
+            aiConfigSummary = aiConfigSummary,
+            onOpenAiConfig = onOpenAiConfig,
+            onExportBackup = onExportBackup,
+            onImportBackup = onImportBackup,
+            todayStudiedMinutes = todayStudiedMinutes,
+            webDavConfig = webDavConfig,
+            onSaveWebDavConfig = onSaveWebDavConfig,
+            onTestWebDav = onTestWebDav,
+            onUploadWebDav = onUploadWebDav,
+            onDownloadWebDav = onDownloadWebDav,
+            currentVersionName = currentVersionName,
+            onCheckUpdate = onCheckUpdate
+        )
+    }
+}
+
+@Composable
+internal fun ParentCenterPanel(
+    profiles: List<ChildProfile>,
+    activeProfile: ChildProfile,
+    parentSettings: ParentSettings,
+    weeklyReportText: String,
+    onSwitchProfile: (String) -> Unit,
+    onCreateProfile: (name: String, avatarEmoji: String, gradeNumber: Int) -> Unit,
+    onUpdateParentSettings: (ParentSettings) -> Unit,
+    onDismiss: () -> Unit,
+    aiConfigSummary: String? = null,
+    onOpenAiConfig: (() -> Unit)? = null,
+    onExportBackup: (() -> String)? = null,
+    onImportBackup: ((String) -> Result<Int>)? = null,
+    todayStudiedMinutes: Int = 0,
+    webDavConfig: WebDavConfig = WebDavConfig(),
+    onSaveWebDavConfig: ((WebDavConfig) -> Unit)? = null,
+    onTestWebDav: (suspend (WebDavConfig) -> Result<String>)? = null,
+    onUploadWebDav: (suspend () -> Result<String>)? = null,
+    onDownloadWebDav: (suspend () -> Result<Int>)? = null,
+    currentVersionName: String = "1.1",
+    onCheckUpdate: (suspend () -> Result<UpdateCheckResult>)? = null
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isVerified by remember { mutableStateOf(false) }
@@ -145,13 +194,12 @@ fun ParentCenterDialog(
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var updateError by remember { mutableStateOf<String?>(null) }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = Color.White,
-            shadowElevation = 10.dp,
-            modifier = Modifier.fillMaxWidth().padding(6.dp)
-        ) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = Color.White,
+        shadowElevation = 10.dp,
+        modifier = Modifier.fillMaxWidth().padding(6.dp)
+    ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -759,7 +807,6 @@ fun ParentCenterDialog(
                     }
                 }
             }
-        }
     }
 }
 
