@@ -271,37 +271,67 @@ class ComposeUiRobolectricTest {
     fun `Tablet layout splits QuizScreen with side Scratchpad and lays out BadgeScreen in 2 columns`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val soundPlayer = SoundPlayer(context)
-        val stage = StageInfo(1, Subject.MATH, 1, "第1关：口算乐园", "描述", isUnlocked = true, stars = 0)
-        val questions = QuestionRepository.getQuestions(1, Subject.MATH, 1).take(2)
-        val mascot = Mascot()
+        try {
+            val stage = StageInfo(1, Subject.MATH, 1, "第1关：口算乐园", "描述", isUnlocked = true, stars = 0)
+            val questions = QuestionRepository.getQuestions(1, Subject.MATH, 1).take(2)
+            val mascot = Mascot()
 
-        composeRule.setContent {
-            MyApplicationTheme {
-                QuizScreen(
-                    stage = stage,
-                    questions = questions,
-                    mascot = mascot,
-                    soundPlayer = soundPlayer,
-                    onUseHintProgress = {},
-                    onStageComplete = { _, _, _ -> },
-                    onExit = {}
-                )
+            composeRule.setContent {
+                MyApplicationTheme {
+                    QuizScreen(
+                        stageInfo = stage,
+                        questions = questions,
+                        mascot = mascot,
+                        soundPlayer = soundPlayer,
+                        onSaveResult = { _, _, _ -> },
+                        onRecordMistake = {},
+                        onUseHintProgress = {},
+                        onOpenBonusChest = { 30 },
+                        onExitQuiz = {},
+                        onAnswerEvaluated = {}
+                    )
+                }
             }
-        }
 
-        composeRule.onNodeWithTag("btn_toggle_scratchpad").performClick()
-        composeRule.onNodeWithTag("quiz_tablet_scratchpad_split").assertIsDisplayed()
-        composeRule.onNodeWithTag("scratchpad_side_pane").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn_close_scratchpad").performClick()
-        soundPlayer.release()
+            composeRule.onNodeWithTag("btn_toggle_scratchpad").performClick()
+            composeRule.onNodeWithTag("quiz_tablet_scratchpad_split").assertIsDisplayed()
+            composeRule.onNodeWithTag("scratchpad_side_pane").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_close_scratchpad").performClick()
+        } finally {
+            soundPlayer.release()
+        }
     }
 
     @Test
     @Config(sdk = [36], qualifiers = "w1024dp-h768dp")
     fun `Tablet layout displays BadgeScreen cards in 2-column rows`() {
         val sampleBadges = listOf(
-            AchievementBadge("b1", "初出茅庐", "完成第1关", "🌱", BadgeTier.BRONZE, AchievementCategory.STAGE, 1, 1, 50, 1, isUnlocked = true),
-            AchievementBadge("b2", "神算小将", "连对5题", "⚡", BadgeTier.SILVER, AchievementCategory.STREAK, 5, 5, 100, 2, isUnlocked = true)
+            AchievementBadge(
+                id = "b1",
+                title = "初出茅庐",
+                description = "完成第1关",
+                iconEmoji = "🌱",
+                current = 1,
+                target = 1,
+                isUnlocked = true,
+                rewardCoins = 50,
+                rewardDiamonds = 1,
+                tier = BadgeTier.BRONZE,
+                category = AchievementCategory.STAGES
+            ),
+            AchievementBadge(
+                id = "b2",
+                title = "神算小将",
+                description = "连对5题",
+                iconEmoji = "⚡",
+                current = 5,
+                target = 5,
+                isUnlocked = true,
+                rewardCoins = 100,
+                rewardDiamonds = 2,
+                tier = BadgeTier.SILVER,
+                category = AchievementCategory.STREAK
+            )
         )
 
         composeRule.setContent {
