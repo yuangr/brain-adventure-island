@@ -427,7 +427,8 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
             levelNumber = 1,
             title = "♾️ 无限动态刷题 · 第${unlimitedRoundKey + 1}组",
             description = "${currentGrade.displayName}${currentSubject.displayName}实时出题训练",
-            isUnlocked = true
+            isUnlocked = true,
+            stars = 0
         )
         key(unlimitedRoundKey, currentGrade, currentSubject) {
             QuizScreen(

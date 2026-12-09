@@ -98,6 +98,7 @@ fun HomeScreen(
 ) {
     var showGradeDialog by remember { mutableStateOf(false) }
     var selectedInspectBadge by remember { mutableStateOf<AchievementBadge?>(null) }
+    val isWideHome = LocalConfiguration.current.screenWidthDp >= 600
 
     if (selectedInspectBadge != null) {
         MedalDetailDialog(
@@ -745,7 +746,6 @@ fun HomeScreen(
         }
 
         // Stage Cards Path (2-column adaptive layout on tablets/landscape)
-        val isWideHome = LocalConfiguration.current.screenWidthDp >= 600
         if (isWideHome) {
             items(stages.chunked(2)) { rowStages ->
                 Row(
