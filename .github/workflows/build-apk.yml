@@ -1,4 +1,4 @@
-name: Build Debug APK
+name: Build & Release APK
 
 on:
   push:
@@ -99,6 +99,7 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 --decode > my-upload-key.jks
+            echo "Loaded persistent my-upload-key.jks from repository secret."
           else
             keytool -genkeypair -v \
               -keystore my-upload-key.jks \
@@ -119,10 +120,16 @@ jobs:
           GRADLE_OPTS: "-Djava.awt.headless=true"
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || 'android123' }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android123' }}
-        run: gradle assembleRelease --stacktrace
+        run: |
+          VERSION_NAME="${GITHUB_REF_NAME#v}"
+          gradle assembleRelease -PciVersionCode=${{ github.run_number }} -PciVersionName="$VERSION_NAME" --stacktrace
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            mv app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/brain-adventure-island-${GITHUB_REF_NAME}-release.apk"
+          fi
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: "智趣冒险岛 ${{ github.ref_name }}"
           files: app/build/outputs/apk/release/*.apk
           generate_release_notes: true

@@ -17,8 +17,11 @@ android {
     minSdk = 24
     targetSdk = 36
     val ciVersionCode = (project.findProperty("ciVersionCode") as? String)?.toIntOrNull() ?: 2
+    val ciVersionName =
+        (project.findProperty("ciVersionName") as? String)?.takeIf { it.isNotBlank() }
+            ?: "1.1.$ciVersionCode"
     versionCode = ciVersionCode
-    versionName = "1.1.$ciVersionCode"
+    versionName = ciVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
