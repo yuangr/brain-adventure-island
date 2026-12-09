@@ -44,7 +44,7 @@ class ComposeUiRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val soundPlayer = SoundPlayer(context)
         try {
-            val stage = StageInfo(1, Subject.MATH, 1, "数学第一关", "测试", isUnlocked = true)
+            val stage = StageInfo(1, Subject.MATH, 1, "数学第一关", "测试", isUnlocked = true, stars = 0)
             val questions = QuestionRepository.getQuestions(1, Subject.MATH, 1).take(2)
             var evaluatedCount = 0
 
