@@ -1182,5 +1182,79 @@ class ExampleRobolectricTest {
         }
         assertEquals(3, ProviderApiGuideRegistry.beginnerCombos.size)
     }
+
+    @Test
+    fun `test Kindergarten grade, 75 simple questions, multi-subject DynamicQuestionEngine, and auto expansion`() = runTest {
+        assertEquals(0, Grade.KINDERGARTEN.gradeNumber)
+        assertEquals(Grade.KINDERGARTEN, Grade.fromNumber(0))
+
+        // Verify all 15 Kindergarten stages (3 subjects x 5 levels) have 5 valid questions each
+        for (subject in Subject.entries) {
+            val stages = QuestionRepository.getStagesForGradeAndSubject(0, subject)
+            assertEquals(5, stages.size)
+            for (level in 1..5) {
+                val qs = QuestionRepository.getQuestions(0, subject, level)
+                    .filter { it.grade == 0 && it.subject == subject && it.levelNumber == level }
+                assertEquals("Kindergarten ${subject.name} L$level should have 5 questions", 5, qs.size)
+                qs.forEach { q ->
+                    assertEquals(4, q.options.size)
+                    assertEquals(4, q.options.distinct().size)
+                    assertTrue(q.correctOptionIndex in 0..3)
+                    assertTrue(q.eliminatedOptionIndices.none { it == q.correctOptionIndex })
+                }
+            }
+        }
+
+        // Verify DynamicQuestionEngine works across grades 0..6 for ALL 3 subjects
+        val rng = kotlin.random.Random(1234L)
+        for (g in 0..6) {
+            for (subj in Subject.entries) {
+                val generated = DynamicQuestionEngine.generateUnlimitedPracticeSet(g, subj, count = 4, rng = rng)
+                assertEquals(4, generated.size)
+                generated.forEach { q ->
+                    assertEquals(g, q.grade)
+                    assertEquals(subj, q.subject)
+                    assertEquals(4, q.options.size)
+                    assertEquals(4, q.options.distinct().size)
+                    assertTrue(q.correctOptionIndex in 0..3)
+                    assertTrue(q.eliminatedOptionIndices.none { it == q.correctOptionIndex })
+                }
+            }
+        }
+
+        // Stage supplement pads short stages up to minCount
+        val twoQs = QuestionRepository.getQuestions(0, Subject.MATH, 1).take(2)
+        val padded = DynamicQuestionEngine.generateStageSupplement(0, Subject.MATH, 1, twoQs, minCount = 5, rng = rng)
+        assertEquals(5, padded.size)
+        assertEquals(5, padded.map { it.questionText.trim() }.distinct().size)
+
+        // Mini-games support grade 0
+        assertTrue(MathBlitzGenerator.nextProblem(0, rng).expression.isNotBlank())
+        assertTrue(MatchingDataBank.getPairs(0, MatchingMode.POETRY).size >= 4)
+        assertTrue(MatchingDataBank.getPairs(0, MatchingMode.VOCAB).size >= 4)
+        assertTrue(WordScrambleBank.getItems(0).size >= 3)
+        assertTrue(PoetryBlankBank.getItems(0).size >= 3)
+
+        // MainViewModel supports Kindergarten profile, offline expansion, and custom JSON import
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = MainViewModel(app)
+        val kidProfile = vm.createProfile("小宝", "🐼", 0)
+        assertEquals(0, kidProfile.gradeNumber)
+        assertEquals(Grade.KINDERGARTEN, vm.progressManager.value.currentGrade.value)
+
+        val beforeTotal = vm.questionDbRepository.getCount()
+        val expRes = vm.expandQuestionBankLocally(0, Subject.CHINESE, countPerLevel = 2)
+        assertTrue(expRes.isSuccess)
+        assertTrue((expRes.getOrNull() ?: 0) > 0)
+        assertTrue(vm.questionDbRepository.getCount() > beforeTotal)
+        assertTrue(vm.expandedQuestionCount.value > 0)
+
+        val sampleJson = """
+            [{"subject":"ENGLISH","title":"幼儿园复习","questionText":"英文单词 duck 是什么？","options":["小鸭","小猫","小狗","小鱼"],"correctOptionIndex":0,"hint1":"嘎嘎叫","hint2":"在水里游","hint3":"duck 是小鸭"}]
+        """.trimIndent()
+        val impRes = vm.importCustomQuestionsJson(sampleJson, 0, Subject.ENGLISH)
+        assertTrue(impRes.isSuccess)
+        assertEquals(1, impRes.getOrNull())
+    }
 }
 

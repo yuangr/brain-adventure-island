@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,7 +59,9 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.UpdateCheckResult
 import com.example.data.WebDavConfig
 import com.example.model.ChildProfile
+import com.example.model.Grade
 import com.example.model.ParentSettings
+import com.example.model.Subject
 import com.example.ui.theme.CorrectGreen
 import com.example.ui.theme.PrimarySun
 import com.example.ui.theme.SecondarySky
@@ -115,7 +119,14 @@ fun ParentCenterDialog(
     onUploadWebDav: (suspend () -> Result<String>)? = null,
     onDownloadWebDav: (suspend () -> Result<Int>)? = null,
     currentVersionName: String = "1.1",
-    onCheckUpdate: (suspend () -> Result<UpdateCheckResult>)? = null
+    onCheckUpdate: (suspend () -> Result<UpdateCheckResult>)? = null,
+    totalQuestionCount: Int = 0,
+    expandedQuestionCount: Int = 0,
+    defaultExpandGrade: Int = 1,
+    defaultExpandSubject: Subject = Subject.MATH,
+    onAiExpandBank: (suspend (grade: Int, subject: Subject) -> Result<Int>)? = null,
+    onLocalExpandBank: (suspend (grade: Int, subject: Subject) -> Result<Int>)? = null,
+    onImportCustomQuestions: (suspend (rawJson: String, grade: Int, subject: Subject) -> Result<Int>)? = null
 ) {
     Dialog(onDismissRequest = onDismiss) {
         ParentCenterPanel(
@@ -138,11 +149,19 @@ fun ParentCenterDialog(
             onUploadWebDav = onUploadWebDav,
             onDownloadWebDav = onDownloadWebDav,
             currentVersionName = currentVersionName,
-            onCheckUpdate = onCheckUpdate
+            onCheckUpdate = onCheckUpdate,
+            totalQuestionCount = totalQuestionCount,
+            expandedQuestionCount = expandedQuestionCount,
+            defaultExpandGrade = defaultExpandGrade,
+            defaultExpandSubject = defaultExpandSubject,
+            onAiExpandBank = onAiExpandBank,
+            onLocalExpandBank = onLocalExpandBank,
+            onImportCustomQuestions = onImportCustomQuestions
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ParentCenterPanel(
     profiles: List<ChildProfile>,
@@ -164,7 +183,14 @@ internal fun ParentCenterPanel(
     onUploadWebDav: (suspend () -> Result<String>)? = null,
     onDownloadWebDav: (suspend () -> Result<Int>)? = null,
     currentVersionName: String = "1.1",
-    onCheckUpdate: (suspend () -> Result<UpdateCheckResult>)? = null
+    onCheckUpdate: (suspend () -> Result<UpdateCheckResult>)? = null,
+    totalQuestionCount: Int = 0,
+    expandedQuestionCount: Int = 0,
+    defaultExpandGrade: Int = 1,
+    defaultExpandSubject: Subject = Subject.MATH,
+    onAiExpandBank: (suspend (grade: Int, subject: Subject) -> Result<Int>)? = null,
+    onLocalExpandBank: (suspend (grade: Int, subject: Subject) -> Result<Int>)? = null,
+    onImportCustomQuestions: (suspend (rawJson: String, grade: Int, subject: Subject) -> Result<Int>)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -181,6 +207,13 @@ internal fun ParentCenterPanel(
     var showImportBox by remember { mutableStateOf(false) }
     var importJsonText by remember { mutableStateOf("") }
     var backupFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    var expandGrade by remember(defaultExpandGrade) { mutableIntStateOf(defaultExpandGrade) }
+    var expandSubject by remember(defaultExpandSubject) { mutableStateOf(defaultExpandSubject) }
+    var isExpandingBank by remember { mutableStateOf(false) }
+    var expandFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var showCustomImportBox by remember { mutableStateOf(false) }
+    var customImportJson by remember { mutableStateOf("") }
 
     var showWebDavBox by remember { mutableStateOf(false) }
     var davUrl by remember(webDavConfig) { mutableStateOf(webDavConfig.serverUrl) }
@@ -320,7 +353,7 @@ internal fun ParentCenterPanel(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(text = prof.name, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    Text(text = "${prof.gradeNumber}年级档案", fontSize = 11.sp, color = Color.Gray)
+                                    Text(text = "${Grade.fromNumber(prof.gradeNumber).displayName}档案", fontSize = 11.sp, color = Color.Gray)
                                 }
                                 Text(
                                     text = if (isActive) "当前使用 ✓" else "切换",
@@ -369,16 +402,24 @@ internal fun ParentCenterPanel(
                                         }
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    (1..6).forEach { g ->
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Grade.entries.forEach { g ->
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .background(if (newGrade == g) PrimarySun else Color.White)
-                                                .clickable { newGrade = g }
+                                                .background(if (newGrade == g.gradeNumber) PrimarySun else Color.White)
+                                                .clickable { newGrade = g.gradeNumber }
                                                 .padding(horizontal = 8.dp, vertical = 5.dp)
+                                                .testTag("profile_grade_chip_${g.gradeNumber}")
                                         ) {
-                                            Text("${g}年", fontSize = 11.sp, color = if (newGrade == g) Color.White else Color.DarkGray)
+                                            Text(
+                                                text = g.shortLabel,
+                                                fontSize = 11.sp,
+                                                color = if (newGrade == g.gradeNumber) Color.White else Color.DarkGray
+                                            )
                                         }
                                     }
                                 }
@@ -521,6 +562,206 @@ internal fun ParentCenterPanel(
                                         text = aiConfigSummary,
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (onAiExpandBank != null || onLocalExpandBank != null || onImportCustomQuestions != null) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFF6FAFF)),
+                            border = BorderStroke(1.dp, SecondarySky.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("question_bank_expansion_section")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "📚 题库自动扩充与管理",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SecondarySky
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "当前本地总题库：${totalQuestionCount} 题（其中动态/AI已扩充 ${expandedQuestionCount} 题）",
+                                    fontSize = 11.sp,
+                                    color = Color.DarkGray
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (parentSettings.autoExpandQuestionBank) Color(0xFFE8F7EE) else Color(0xFFF0F0F0))
+                                        .clickable {
+                                            onUpdateParentSettings(
+                                                parentSettings.copy(autoExpandQuestionBank = !parentSettings.autoExpandQuestionBank)
+                                            )
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                        .testTag("toggle_auto_expand_bank")
+                                ) {
+                                    Text(
+                                        text = if (parentSettings.autoExpandQuestionBank) {
+                                            "🤖 闯关题少时自动后台 AI 扩充：已开启 ✓"
+                                        } else {
+                                            "🤖 闯关题少时自动后台 AI 扩充：已关闭（点此开启）"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (parentSettings.autoExpandQuestionBank) CorrectGreen else Color.Gray
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Grade.entries.forEach { g ->
+                                        val selected = expandGrade == g.gradeNumber
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (selected) PrimarySun else Color.White)
+                                                .clickable { expandGrade = g.gradeNumber }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = g.shortLabel,
+                                                fontSize = 11.sp,
+                                                color = if (selected) Color.White else Color.DarkGray
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Subject.entries.forEach { subj ->
+                                        val selected = expandSubject == subj
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (selected) SecondarySky else Color.White)
+                                                .clickable { expandSubject = subj }
+                                                .padding(vertical = 5.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "${subj.iconEmoji} ${subj.displayName}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selected) Color.White else Color.DarkGray
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    if (onAiExpandBank != null) {
+                                        Button(
+                                            onClick = {
+                                                isExpandingBank = true
+                                                expandFeedback = null
+                                                scope.launch {
+                                                    val res = onAiExpandBank(expandGrade, expandSubject)
+                                                    isExpandingBank = false
+                                                    expandFeedback = res.fold(
+                                                        onSuccess = { n -> "✨ AI 已为「${Grade.fromNumber(expandGrade).displayName}${expandSubject.displayName}」新增 $n 道题并持久化到本地题库！" to true },
+                                                        onFailure = { e -> (e.message ?: "AI 扩充失败") to false }
+                                                    )
+                                                }
+                                            },
+                                            enabled = !isExpandingBank,
+                                            colors = ButtonDefaults.buttonColors(containerColor = PrimarySun),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f).testTag("btn_ai_expand_bank")
+                                        ) {
+                                            Text(if (isExpandingBank) "生成中..." else "🤖 AI 扩充+6", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (onLocalExpandBank != null) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                isExpandingBank = true
+                                                expandFeedback = null
+                                                scope.launch {
+                                                    val res = onLocalExpandBank(expandGrade, expandSubject)
+                                                    isExpandingBank = false
+                                                    expandFeedback = res.fold(
+                                                        onSuccess = { n -> "⚡ 离线引擎已扩充 $n 道不重复新题（每关+3题）！" to true },
+                                                        onFailure = { e -> (e.message ?: "离线扩充失败") to false }
+                                                    )
+                                                }
+                                            },
+                                            enabled = !isExpandingBank,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f).testTag("btn_local_expand_bank")
+                                        ) {
+                                            Text("⚡ 离线扩充+15", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+
+                                if (onImportCustomQuestions != null) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    OutlinedButton(
+                                        onClick = { showCustomImportBox = !showCustomImportBox },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(if (showCustomImportBox) "收起 JSON 导入" else "📥 批量导入自定义题库 JSON", fontSize = 11.sp)
+                                    }
+                                    if (showCustomImportBox) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        OutlinedTextField(
+                                            value = customImportJson,
+                                            onValueChange = { customImportJson = it },
+                                            label = { Text("粘贴 4 选 1 题目 JSON 数组", fontSize = 11.sp) },
+                                            singleLine = false,
+                                            maxLines = 4,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    val res = onImportCustomQuestions(customImportJson, expandGrade, expandSubject)
+                                                    expandFeedback = res.fold(
+                                                        onSuccess = { n ->
+                                                            customImportJson = ""
+                                                            showCustomImportBox = false
+                                                            "🎉 成功导入 $n 道自定义题目到本地题库！" to true
+                                                        },
+                                                        onFailure = { e -> (e.message ?: "导入失败") to false }
+                                                    )
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = SecondarySky),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("确认导入题目", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+
+                                if (expandFeedback != null) {
+                                    val (msg, isOk) = expandFeedback!!
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = msg,
+                                        fontSize = 11.sp,
+                                        lineHeight = 16.sp,
+                                        color = if (isOk) CorrectGreen else WrongRed
                                     )
                                 }
                             }

@@ -52,9 +52,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         suspend fun populateDatabase(dao: QuestionDao) {
             val allEntities = QuestionRepository.getAllQuestions().map { it.toEntity() }
-            if (dao.getQuestionCount() < allEntities.size) {
-                dao.insertQuestions(allEntities)
-            }
+            dao.insertQuestionsIfAbsent(allEntities)
         }
     }
 }

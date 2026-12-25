@@ -918,16 +918,20 @@ private fun GradeSelectionDialog(
                 .fillMaxWidth()
                 .padding(8.dp)
         ) {
-            Column(modifier = Modifier.padding(20.dp)) {
+            Column(
+                modifier = Modifier
+                    .padding(20.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
-                    text = "🎒 请选择当前就读年级",
+                    text = "🎒 请选择当前就读阶段",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     color = PrimarySun
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "系统将匹配对应年级的部编版教材考点题库与挑战难度",
+                    text = "系统将匹配对应阶段（幼儿园启蒙 ~ 六年级冲刺）的考点题库与难度",
                     fontSize = 12.sp,
                     color = Color.Gray
                 )

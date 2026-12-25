@@ -65,6 +65,16 @@ class QuestionDbRepository(private val questionDao: QuestionDao) {
      */
     suspend fun insertAll(questions: List<Question>) = questionDao.insertQuestions(questions)
 
+    suspend fun insertAllIfAbsent(questions: List<Question>) = questionDao.insertQuestionsIfAbsent(questions)
+
+    suspend fun getExpandedCount(): Int = questionDao.getExpandedQuestionCount()
+
+    suspend fun getLevelCount(grade: Int, subject: Subject, levelNumber: Int): Int =
+        questionDao.getLevelQuestionCount(grade, subject, levelNumber)
+
+    suspend fun getSampleContents(grade: Int, subject: Subject): List<String> =
+        questionDao.getSampleContents(grade, subject)
+
     /**
      * 更新题目
      */

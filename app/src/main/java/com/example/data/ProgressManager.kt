@@ -88,7 +88,7 @@ class ProgressManager(
     val checkInState: StateFlow<CheckInState> = _checkInState.asStateFlow()
 
     private val _currentGrade = MutableStateFlow(
-        Grade.entries.find { it.gradeNumber == prefs.getInt("selected_grade", 1) } ?: Grade.GRADE_1
+        Grade.fromNumber(prefs.getInt("selected_grade", 1))
     )
     val currentGrade: StateFlow<Grade> = _currentGrade.asStateFlow()
 
@@ -913,7 +913,7 @@ class ProgressManager(
         var totalStarsEarned = 0
         var threeStarsCount = 0
         var totalStagesCleared = 0
-        for (g in 1..6) {
+        for (g in 0..6) {
             for (subj in Subject.entries) {
                 for (l in 1..5) {
                     val s = getStageStars(g, subj, l)

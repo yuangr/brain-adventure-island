@@ -344,4 +344,60 @@ class ComposeUiRobolectricTest {
         composeRule.onNodeWithTag("badge_card_b1").assertIsDisplayed()
         composeRule.onNodeWithTag("badge_card_b2").assertIsDisplayed()
     }
+
+    @Test
+    fun `ParentCenterPanel displays question bank expansion controls and invokes offline expand`() {
+        val profile = ChildProfile("kid0", "小宝", "🐼", 0)
+        var settings = ParentSettings()
+        var localExpandCalled = false
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                ParentCenterPanel(
+                    profiles = listOf(profile),
+                    activeProfile = profile,
+                    parentSettings = settings,
+                    weeklyReportText = "幼儿周报",
+                    onSwitchProfile = {},
+                    onCreateProfile = { _, _, _ -> },
+                    onUpdateParentSettings = { settings = it },
+                    onDismiss = {},
+                    totalQuestionCount = 263,
+                    expandedQuestionCount = 15,
+                    defaultExpandGrade = 0,
+                    defaultExpandSubject = Subject.CHINESE,
+                    onAiExpandBank = { _, _ -> Result.success(6) },
+                    onLocalExpandBank = { _, _ ->
+                        localExpandCalled = true
+                        Result.success(15)
+                    },
+                    onImportCustomQuestions = { _, _, _ -> Result.success(1) }
+                )
+            }
+        }
+
+        val challengeText = composeRule
+            .onAllNodesWithText("请计算：", substring = true)[0]
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.Text]
+            .joinToString("") { it.text }
+        val expr = challengeText.substringAfter("请计算：").substringBefore("=").trim()
+        val tokens = expr.split(" ")
+        val answer = when (tokens.size) {
+            3 -> tokens[0].toInt() * tokens[2].toInt()
+            5 -> {
+                val prod = tokens[0].toInt() * tokens[2].toInt()
+                val third = tokens[4].toInt()
+                if (tokens[3] == "+") prod + third else prod - third
+            }
+            else -> error("Unexpected challenge text: $challengeText")
+        }
+        composeRule.onNodeWithText("输入计算结果").performTextInput(answer.toString())
+        composeRule.onNodeWithText("验证进入").performClick()
+
+        composeRule.onNodeWithTag("question_bank_expansion_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_local_expand_bank").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(localExpandCalled)
+    }
 }

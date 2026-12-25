@@ -669,7 +669,7 @@ class AiTutorService {
                 result.add(
                     Question(
                         id = "AI_DAILY_G${grade}_${i}_$ts",
-                        grade = grade.coerceIn(1, 6),
+                        grade = grade.coerceIn(0, 6),
                         subject = subject,
                         levelNumber = 1,
                         title = obj.optString("title", "AI 每日定制题"),
@@ -764,9 +764,11 @@ class AiTutorService {
         if (!cfg.isConfigured) {
             return@withContext Result.failure(IllegalStateException("请先在家长中心配置 AI 接口与 API Key"))
         }
+        val gradeLabel = com.example.model.Grade.fromNumber(grade).displayName
+        val difficultyNote = if (grade == 0) "题目必须非常简单具体、贴近幼儿生活（认数字、认识颜色/动物/礼貌习惯、5以内简单加减、ABC字母启蒙），不要出超出学龄前的难题。" else ""
         val weakNote = if (weakTopics.isNotEmpty()) "，重点围绕学生近期薄弱点：${weakTopics.take(3).joinToString("、")}" else ""
         val prompt = """
-            请为中国小学${grade}年级学生设计6道每日综合挑战4选1单选题（语文2道、数学2道、英语2道）$weakNote。
+            请为中国${gradeLabel}学生设计6道每日综合挑战4选1单选题（语文2道、数学2道、英语2道）$weakNote。$difficultyNote
             严格输出JSON数组（不要markdown代码块），每个元素字段如下：
             [{"subject":"CHINESE或MATH或ENGLISH","title":"短标题","questionText":"题干","options":["A","B","C","D"],"correctOptionIndex":0,"hint1":"知识点","hint2":"排除提示","hint3":"完整解析"}]
         """.trimIndent()
@@ -787,6 +789,90 @@ class AiTutorService {
             Result.failure(IllegalStateException("生成每日新题失败：${e.message ?: "网络异常"}"))
         }
     }
+
+    suspend fun generateExpansionBatch(
+        grade: Int,
+        subject: Subject,
+        levelNumber: Int = 1,
+        count: Int = 6,
+        existingTexts: List<String> = emptyList()
+    ): Result<List<Question>> = withContext(Dispatchers.IO) {
+        val cfg = activeConfig
+        if (!cfg.isConfigured) {
+            return@withContext Result.failure(IllegalStateException("请先在「家长中心 → AI 接口设置」配置 API Key"))
+        }
+        val g = grade.coerceIn(0, 6)
+        val gradeLabel = com.example.model.Grade.fromNumber(g).displayName
+        val difficultyNote = if (g == 0) {
+            "必须是幼儿园（3-6岁）非常简单的启蒙内容：动物叫声、颜色生活常识、5-10以内数数与加减、基础图形、ABC与最常见单词，语言温柔童趣。"
+        } else {
+            "难度严格匹配部编版/人教版${gradeLabel}${subject.displayName}课标。"
+        }
+        val avoidNote = if (existingTexts.isNotEmpty()) {
+            "请勿重复以下已有题目主题：${existingTexts.take(12).joinToString("；") { it.take(24) }}。"
+        } else ""
+        val prompt = """
+            请为中国${gradeLabel}学生新增 $count 道【${subject.displayName}】4选1单选题用于扩充题库。
+            $difficultyNote
+            $avoidNote
+            严格输出纯JSON数组（不要markdown代码块），每题字段：
+            [{"subject":"${subject.name}","title":"短标题","questionText":"题干","options":["A","B","C","D"],"correctOptionIndex":0,"hint1":"知识点提示","hint2":"排除线索","hint3":"详细解析"}]
+        """.trimIndent()
+
+        try {
+            val rawReply = when (cfg.protocol) {
+                AiProtocol.OPENAI_COMPATIBLE -> callOpenAiText(cfg, prompt)
+                AiProtocol.GEMINI -> callGeminiText(cfg, prompt)
+                AiProtocol.ANTHROPIC -> callAnthropicText(cfg, prompt)
+            } ?: return@withContext Result.failure(IllegalStateException("AI 扩充请求失败或无响应，请检查网络与 API Key"))
+
+            val existingNorm = existingTexts.map { normalizeQuestionKey(it) }.toSet()
+            val ts = System.currentTimeMillis()
+            val parsed = parseQuestionListJson(rawReply, g)
+                .filter { normalizeQuestionKey(it.questionText) !in existingNorm }
+                .distinctBy { normalizeQuestionKey(it.questionText) }
+                .mapIndexed { idx, q ->
+                    q.copy(
+                        id = "AI_EXP_G${g}_${subject.name}_L${levelNumber}_${ts}_$idx",
+                        grade = g,
+                        subject = subject,
+                        levelNumber = levelNumber.coerceIn(1, 5),
+                        textbookSource = "🤖 AI 自动扩充 · $gradeLabel${subject.displayName}"
+                    )
+                }
+            if (parsed.isEmpty()) {
+                Result.failure(IllegalStateException("AI 未返回不重复的有效题目，请重试"))
+            } else {
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("AI 自动扩充失败：${e.message ?: "网络异常"}"))
+        }
+    }
+
+    fun parseCustomImportJson(
+        rawJson: String,
+        fallbackGrade: Int,
+        fallbackSubject: Subject,
+        fallbackLevel: Int = 1
+    ): List<Question> {
+        val g = fallbackGrade.coerceIn(0, 6)
+        val ts = System.currentTimeMillis()
+        val parsed = parseQuestionListJson(rawJson, g)
+        return parsed.mapIndexed { idx, q ->
+            val resolvedLevel = q.levelNumber.coerceIn(1, 5)
+            q.copy(
+                id = "CUSTOM_IMP_G${g}_${fallbackSubject.name}_L${resolvedLevel}_${ts}_$idx",
+                grade = g,
+                subject = if (rawJson.contains("CHINESE", ignoreCase = true) || rawJson.contains("ENGLISH", ignoreCase = true) || rawJson.contains("MATH", ignoreCase = true)) q.subject else fallbackSubject,
+                levelNumber = if (fallbackLevel in 1..5) fallbackLevel else resolvedLevel,
+                textbookSource = "📥 自定义导入题库"
+            )
+        }
+    }
+
+    private fun normalizeQuestionKey(text: String): String =
+        text.lowercase().replace(Regex("[\\s\\p{Punct}，。？！、；：“”‘’（）]"), "")
 
     private fun callOpenAiText(config: AiConfig, prompt: String): String? {
         val base = normalizeBaseUrl(config.baseUrl)

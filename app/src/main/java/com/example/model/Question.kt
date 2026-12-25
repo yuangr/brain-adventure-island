@@ -6,13 +6,24 @@ enum class Subject(val displayName: String, val iconEmoji: String, val colorHex:
     ENGLISH("英语", "🔤", 0xFF66BB6A)
 }
 
-enum class Grade(val gradeNumber: Int, val displayName: String, val slogan: String) {
-    GRADE_1(1, "一年级", "快乐启蒙 · 探索新知"),
-    GRADE_2(2, "二年级", "字词筑基 · 趣味计算"),
-    GRADE_3(3, "三年级", "阅读积累 · 乘除几何"),
-    GRADE_4(4, "四年级", "成语诗词 · 逻辑推理"),
-    GRADE_5(5, "五年级", "名篇品读 · 简易方程"),
-    GRADE_6(6, "六年级", "文言小品 · 综合冲刺")
+enum class Grade(
+    val gradeNumber: Int,
+    val displayName: String,
+    val slogan: String,
+    val shortLabel: String = "${gradeNumber}年"
+) {
+    KINDERGARTEN(0, "幼儿园", "萌芽启蒙 · 认字数数", "幼儿"),
+    GRADE_1(1, "一年级", "快乐启蒙 · 探索新知", "1年"),
+    GRADE_2(2, "二年级", "字词筑基 · 趣味计算", "2年"),
+    GRADE_3(3, "三年级", "阅读积累 · 乘除几何", "3年"),
+    GRADE_4(4, "四年级", "成语诗词 · 逻辑推理", "4年"),
+    GRADE_5(5, "五年级", "名篇品读 · 简易方程", "5年"),
+    GRADE_6(6, "六年级", "文言小品 · 综合冲刺", "6年");
+
+    companion object {
+        fun fromNumber(gradeNumber: Int): Grade =
+            entries.find { it.gradeNumber == gradeNumber } ?: GRADE_1
+    }
 }
 
 data class Question(

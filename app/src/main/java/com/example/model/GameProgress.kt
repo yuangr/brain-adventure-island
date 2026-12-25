@@ -26,7 +26,8 @@ data class ChildProfile(
 
 data class ParentSettings(
     val eyeCareMinutes: Int = 20,
-    val dailyLimitMinutes: Int = 60
+    val dailyLimitMinutes: Int = 60,
+    val autoExpandQuestionBank: Boolean = true
 )
 
 enum class MascotSpecies(

@@ -5,18 +5,114 @@ import com.example.model.Subject
 import kotlin.random.Random
 
 /**
- * Generates dynamic, parameterized practice questions across Grades 1-6 so kids can drill endlessly without memorizing fixed answers.
+ * Generates dynamic, parameterized practice questions across Kindergarten (grade 0) and Grades 1-6
+ * for MATH, CHINESE, and ENGLISH so kids can drill endlessly without memorizing fixed answers.
  */
 object DynamicQuestionEngine {
+
+    private data class WordEntry(val en: String, val zh: String, val category: String)
+
+    private val antonymBank: Map<Int, List<Pair<String, String>>> = mapOf(
+        0 to listOf("大" to "小", "上" to "下", "多" to "少", "高" to "矮", "长" to "短", "冷" to "热", "早" to "晚", "白" to "黑", "甜" to "苦", "快" to "慢"),
+        1 to listOf("前" to "后", "左" to "右", "东" to "西", "开" to "关", "远" to "近", "真" to "假", "轻" to "重", "粗" to "细", "新" to "旧", "暗" to "明"),
+        2 to listOf("开心" to "难过", "仔细" to "马虎", "安静" to "热闹", "勇敢" to "胆小", "简单" to "困难", "温暖" to "寒冷", "朋友" to "敌人", "美丽" to "丑陋"),
+        3 to listOf("炎热" to "凉爽", "湿润" to "干燥", "平坦" to "崎岖", "整齐" to "凌乱", "谦虚" to "骄傲", "普通" to "特别", "保护" to "破坏", "节省" to "浪费"),
+        4 to listOf("宽阔" to "狭窄", "温和" to "暴躁", "坚持" to "放弃", "敏捷" to "迟钝", "清楚" to "模糊", "允许" to "禁止", "茂密" to "稀疏", "赞扬" to "批评"),
+        5 to listOf("精致" to "粗糙", "慷慨" to "吝啬", "和平" to "战争", "镇定" to "慌张", "珍惜" to "糟蹋", "复杂" to "单一", "熟悉" to "陌生", "辉煌" to "暗淡"),
+        6 to listOf("巍峨" to "低矮", "严谨" to "松散", "悠扬" to "刺耳", "璀璨" to "黯淡", "果断" to "犹豫", "朴素" to "奢华", "凝聚" to "涣散", "屹立" to "倒塌")
+    )
+
+    private val measureWordBank: List<Triple<String, String, String>> = listOf(
+        Triple("小猫", "只", "动物常用“只”"),
+        Triple("白云", "朵", "花朵、云朵常用“朵”"),
+        Triple("小河", "条", "细长的东西常用“条”"),
+        Triple("大山", "座", "高大稳固的物体常用“座”"),
+        Triple("图书", "本", "装订成册的书常用“本”"),
+        Triple("苹果", "个", "水果个头常用“个”"),
+        Triple("铅笔", "支", "细长笔类常用“支”"),
+        Triple("轮船", "艘", "大船常用“艘”"),
+        Triple("图画", "幅", "展开的画常用“幅”"),
+        Triple("大树", "棵", "植物树木常用“棵”"),
+        Triple("汽车", "辆", "带轮交通工具常用“辆”"),
+        Triple("星星", "颗", "小而圆亮的东西常用“颗”"),
+        Triple("鱼儿", "条", "鱼和河流常用“条”"),
+        Triple("蝴蝶", "只", "昆虫小动物常用“只”"),
+        Triple("鲜花", "朵", "花儿常用“朵”"),
+        Triple("雨伞", "把", "有把手的用具常用“把”")
+    )
+
+    private val animalSoundBank: List<Pair<String, String>> = listOf(
+        "小猫" to "喵喵", "小狗" to "汪汪", "小鸭" to "嘎嘎", "青蛙" to "呱呱",
+        "公鸡" to "喔喔", "小羊" to "咩咩", "老牛" to "哞哞", "小鸟" to "叽叽"
+    )
+
+    private val idiomBank: List<Pair<String, String>> = listOf(
+        "画蛇添足" to "做了多余的事，反而把事情弄糟",
+        "守株待兔" to "不愿努力，只想碰运气",
+        "亡羊补牢" to "出了错及时补救，还不算晚",
+        "掩耳盗铃" to "自己欺骗自己",
+        "刻舟求剑" to "不懂得根据变化灵活办事",
+        "井底之蛙" to "见识短浅的人",
+        "拔苗助长" to "急于求成，反而坏事",
+        "叶公好龙" to "表面喜欢，其实并不是真喜欢"
+    )
+
+    private val vocabBank: Map<Int, List<WordEntry>> = mapOf(
+        0 to listOf(
+            WordEntry("cat", "小猫", "动物"), WordEntry("dog", "小狗", "动物"), WordEntry("pig", "小猪", "动物"),
+            WordEntry("duck", "小鸭", "动物"), WordEntry("bird", "小鸟", "动物"), WordEntry("fish", "小鱼", "动物"),
+            WordEntry("red", "红色", "颜色"), WordEntry("blue", "蓝色", "颜色"), WordEntry("yellow", "黄色", "颜色"),
+            WordEntry("green", "绿色", "颜色"), WordEntry("white", "白色", "颜色"), WordEntry("apple", "苹果", "水果"),
+            WordEntry("banana", "香蕉", "水果"), WordEntry("pear", "梨子", "水果"), WordEntry("sun", "太阳", "自然"),
+            WordEntry("book", "书本", "文具")
+        ),
+        1 to listOf(
+            WordEntry("rabbit", "兔子", "动物"), WordEntry("monkey", "猴子", "动物"), WordEntry("panda", "熊猫", "动物"),
+            WordEntry("pencil", "铅笔", "文具"), WordEntry("ruler", "尺子", "文具"), WordEntry("bag", "书包", "文具"),
+            WordEntry("orange", "橙子", "水果"), WordEntry("milk", "牛奶", "食物"), WordEntry("water", "水", "饮品"),
+            WordEntry("black", "黑色", "颜色"), WordEntry("pink", "粉色", "颜色"), WordEntry("star", "星星", "自然")
+        ),
+        2 to listOf(
+            WordEntry("tiger", "老虎", "动物"), WordEntry("lion", "狮子", "动物"), WordEntry("elephant", "大象", "动物"),
+            WordEntry("happy", "开心的", "形容词"), WordEntry("tall", "高的", "形容词"), WordEntry("short", "矮的", "形容词"),
+            WordEntry("window", "窗户", "校园"), WordEntry("door", "门", "校园"), WordEntry("chair", "椅子", "校园"),
+            WordEntry("family", "家庭", "生活"), WordEntry("sister", "姐妹", "家庭"), WordEntry("brother", "兄弟", "家庭")
+        ),
+        3 to listOf(
+            WordEntry("school", "学校", "地点"), WordEntry("China", "中国", "国家"), WordEntry("friend", "朋友", "人物"),
+            WordEntry("teacher", "老师", "职业"), WordEntry("student", "学生", "人物"), WordEntry("grape", "葡萄", "水果"),
+            WordEntry("watermelon", "西瓜", "水果"), WordEntry("thirteen", "十三", "数字"), WordEntry("fifteen", "十五", "数字"),
+            WordEntry("under", "在……下面", "方位"), WordEntry("behind", "在……后面", "方位"), WordEntry("desk", "书桌", "校园")
+        ),
+        4 to listOf(
+            WordEntry("library", "图书馆", "地点"), WordEntry("playground", "操场", "地点"), WordEntry("classroom", "教室", "地点"),
+            WordEntry("breakfast", "早餐", "三餐"), WordEntry("dinner", "晚餐", "三餐"), WordEntry("cloudy", "多云的", "天气"),
+            WordEntry("sunny", "晴朗的", "天气"), WordEntry("rainy", "下雨的", "天气"), WordEntry("snowy", "下雪的", "天气"),
+            WordEntry("carrot", "胡萝卜", "蔬菜"), WordEntry("potato", "土豆", "蔬菜"), WordEntry("tomato", "西红柿", "蔬菜")
+        ),
+        5 to listOf(
+            WordEntry("science", "科学", "学科"), WordEntry("autumn", "秋天", "季节"), WordEntry("spring", "春天", "季节"),
+            WordEntry("summer", "夏天", "季节"), WordEntry("winter", "冬天", "季节"), WordEntry("clever", "聪明的", "品质"),
+            WordEntry("polite", "有礼貌的", "品质"), WordEntry("quiet", "安静的", "品质"), WordEntry("bridge", "桥梁", "景物"),
+            WordEntry("mountain", "高山", "景物"), WordEntry("October", "十月", "月份"), WordEntry("March", "三月", "月份")
+        ),
+        6 to listOf(
+            WordEntry("hospital", "医院", "地点"), WordEntry("museum", "博物馆", "地点"), WordEntry("cinema", "电影院", "地点"),
+            WordEntry("journey", "旅行", "活动"), WordEntry("scientist", "科学家", "职业"), WordEntry("pilot", "飞行员", "职业"),
+            WordEntry("coach", "教练", "职业"), WordEntry("yesterday", "昨天", "时间"), WordEntry("tomorrow", "明天", "时间"),
+            WordEntry("dictionary", "词典", "学习"), WordEntry("postcard", "明信片", "物品"), WordEntry("subway", "地铁", "交通")
+        )
+    )
 
     fun generateMathQuestion(
         grade: Int,
         index: Int = 0,
         rng: Random = Random
     ): Question {
-        val g = grade.coerceIn(1, 6)
+        val g = grade.coerceIn(0, 6)
         val ts = System.nanoTime()
         return when (g) {
+            0 -> generateKindergartenMath(index, ts, rng)
             1 -> generateGrade1Math(index, ts, rng)
             2 -> generateGrade2Math(index, ts, rng)
             3 -> generateGrade3Math(index, ts, rng)
@@ -26,23 +122,253 @@ object DynamicQuestionEngine {
         }
     }
 
+    fun generateChineseQuestion(
+        grade: Int,
+        index: Int = 0,
+        rng: Random = Random,
+        levelNumber: Int = 1,
+        idPrefix: String = "DYN_CHI"
+    ): Question {
+        val g = grade.coerceIn(0, 6)
+        val ts = System.nanoTime()
+        val id = "${idPrefix}_G${g}_L${levelNumber}_${index}_${ts}_${rng.nextInt(1000)}"
+        val mode = if (g == 0) index % 3 else if (g >= 3) index % 3 else index % 2
+
+        return when {
+            g == 0 && mode == 0 -> {
+                val (animal, sound) = animalSoundBank.random(rng)
+                val pool = animalSoundBank.map { it.second }.distinct()
+                val (opts, cIdx) = buildChoiceOptions(sound, pool, rng)
+                val elim = (0..3).filter { it != cIdx }.take(2)
+                Question(
+                    id = id, grade = 0, subject = Subject.CHINESE, levelNumber = levelNumber,
+                    title = "动物叫声小游戏", textbookSource = "幼儿园动态启蒙 · 认知",
+                    questionText = "听一听，“${animal}”会发出怎样的叫声呢？",
+                    options = opts, correctOptionIndex = cIdx,
+                    hint1Knowledge = "回想一下绘本或动物园里${animal}的声音。",
+                    hint2Clue = "可以先把不像${animal}的叫声排除掉。",
+                    eliminatedOptionIndices = elim,
+                    hint3DetailedSolution = "${animal}会“$sound”地叫！"
+                )
+            }
+            g >= 3 && mode == 2 -> {
+                val (idiom, meaning) = idiomBank.random(rng)
+                val pool = idiomBank.map { it.first }
+                val (opts, cIdx) = buildChoiceOptions(idiom, pool, rng)
+                val elim = (0..3).filter { it != cIdx }.take(2)
+                Question(
+                    id = id, grade = g, subject = Subject.CHINESE, levelNumber = levelNumber,
+                    title = "成语意义辨析", textbookSource = "动态扩充题库 · 成语积累",
+                    questionText = "“$meaning”形容的是下面哪个成语？",
+                    options = opts, correctOptionIndex = cIdx,
+                    hint1Knowledge = "先理解每个成语里的故事主角与寓意。",
+                    hint2Clue = "注意区分故事寓意与题干是否一致。",
+                    eliminatedOptionIndices = elim,
+                    hint3DetailedSolution = "“$idiom”的意思正是：$meaning。"
+                )
+            }
+            mode == 1 -> {
+                val (noun, unit, tip) = measureWordBank.random(rng)
+                val pool = measureWordBank.map { it.second }.distinct()
+                val (opts, cIdx) = buildChoiceOptions(unit, pool, rng)
+                val elim = (0..3).filter { it != cIdx }.take(2)
+                Question(
+                    id = id, grade = g, subject = Subject.CHINESE, levelNumber = levelNumber,
+                    title = "量词巧搭配", textbookSource = if (g == 0) "幼儿园动态启蒙 · 语言" else "动态扩充题库 · 词语搭配",
+                    questionText = "填上最合适的量词：一（ ？ ）$noun",
+                    options = opts, correctOptionIndex = cIdx,
+                    hint1Knowledge = tip,
+                    hint2Clue = "大声把每个选项放进“一( )${noun}”读一遍，看看哪个最顺口。",
+                    eliminatedOptionIndices = elim,
+                    hint3DetailedSolution = "正确搭配是：一${unit}${noun}。"
+                )
+            }
+            else -> {
+                val pairs = antonymBank[g] ?: antonymBank[1]!!
+                val picked = pairs.random(rng)
+                val flip = rng.nextBoolean()
+                val word = if (flip) picked.first else picked.second
+                val answer = if (flip) picked.second else picked.first
+                val allWords = pairs.flatMap { listOf(it.first, it.second) }.distinct().filter { it != word }
+                val (opts, cIdx) = buildChoiceOptions(answer, allWords, rng)
+                val elim = (0..3).filter { it != cIdx }.take(2)
+                Question(
+                    id = id, grade = g, subject = Subject.CHINESE, levelNumber = levelNumber,
+                    title = "反义词小挑战", textbookSource = if (g == 0) "幼儿园动态启蒙 · 识字" else "动态扩充题库 · 反义词",
+                    questionText = "“$word”的反义词（意思相反的词）是哪一个？",
+                    options = opts, correctOptionIndex = cIdx,
+                    hint1Knowledge = "反义词是指意义相反或相对的一对词语。",
+                    hint2Clue = "可以先想象“$word”的对立面是什么状态。",
+                    eliminatedOptionIndices = elim,
+                    hint3DetailedSolution = "“$word”的反义词是“$answer”。"
+                )
+            }
+        }
+    }
+
+    fun generateEnglishQuestion(
+        grade: Int,
+        index: Int = 0,
+        rng: Random = Random,
+        levelNumber: Int = 1,
+        idPrefix: String = "DYN_ENG"
+    ): Question {
+        val g = grade.coerceIn(0, 6)
+        val ts = System.nanoTime()
+        val id = "${idPrefix}_G${g}_L${levelNumber}_${index}_${ts}_${rng.nextInt(1000)}"
+        val list = vocabBank[g] ?: vocabBank[1]!!
+        val target = list.random(rng)
+        val useEnToZh = index % 2 == 0
+        val categoryFallback = vocabBank.values.flatten()
+
+        return if (useEnToZh) {
+            val pool = (list.map { it.zh } + categoryFallback.map { it.zh }).distinct()
+            val (opts, cIdx) = buildChoiceOptions(target.zh, pool, rng)
+            val elim = (0..3).filter { it != cIdx }.take(2)
+            Question(
+                id = id, grade = g, subject = Subject.ENGLISH, levelNumber = levelNumber,
+                title = "词汇快记（英→中）", textbookSource = if (g == 0) "幼儿园动态英语 · 启蒙词汇" else "动态扩充题库 · 核心词汇",
+                questionText = "英文单词 “${target.en}” 的中文意思是？",
+                options = opts, correctOptionIndex = cIdx,
+                hint1Knowledge = "这个词属于「${target.category}」类常见词汇。",
+                hint2Clue = "可以先回忆单词开头字母“${target.en.first()}”的常见发音联想。",
+                eliminatedOptionIndices = elim,
+                hint3DetailedSolution = "“${target.en}”的意思是“${target.zh}”。"
+            )
+        } else {
+            val pool = (list.map { it.en } + categoryFallback.map { it.en }).distinct()
+            val (opts, cIdx) = buildChoiceOptions(target.en, pool, rng)
+            val elim = (0..3).filter { it != cIdx }.take(2)
+            Question(
+                id = id, grade = g, subject = Subject.ENGLISH, levelNumber = levelNumber,
+                title = "词汇快记（中→英）", textbookSource = if (g == 0) "幼儿园动态英语 · 启蒙词汇" else "动态扩充题库 · 核心词汇",
+                questionText = "“${target.zh}” 用英语怎么说？",
+                options = opts, correctOptionIndex = cIdx,
+                hint1Knowledge = "提示：它是一个「${target.category}」相关的单词。",
+                hint2Clue = "这个英语单词以字母 “${target.en.first()}” 开头。",
+                eliminatedOptionIndices = elim,
+                hint3DetailedSolution = "“${target.zh}”对应的英语是 “${target.en}”。"
+            )
+        }
+    }
+
     fun generateUnlimitedPracticeSet(
         grade: Int,
         subject: Subject,
         count: Int = 5,
         rng: Random = Random
     ): List<Question> {
-        val g = grade.coerceIn(1, 6)
-        if (subject == Subject.MATH) {
-            return (0 until count).map { idx -> generateMathQuestion(g, idx, rng) }
+        val g = grade.coerceIn(0, 6)
+        return (0 until count).map { idx ->
+            when (subject) {
+                Subject.MATH -> generateMathQuestion(g, idx, rng)
+                Subject.CHINESE -> generateChineseQuestion(g, idx, rng)
+                Subject.ENGLISH -> generateEnglishQuestion(g, idx, rng)
+            }
         }
-        val exactPool = QuestionRepository.getAllQuestions()
-            .filter { it.grade == g && it.subject == subject && !it.isMultipleChoice }
-        val fallbackPool = QuestionRepository.getAllQuestions()
-            .filter { it.subject == subject && !it.isMultipleChoice }
-        val combined = (exactPool.shuffled(rng) + fallbackPool.shuffled(rng)).distinctBy { it.id }
-        return combined.take(count).mapIndexed { idx, q ->
-            q.copy(id = "DYN_${subject.name}_G${g}_${idx}_${rng.nextInt(10000)}")
+    }
+
+    fun generateStageSupplement(
+        grade: Int,
+        subject: Subject,
+        levelNumber: Int,
+        existing: List<Question>,
+        minCount: Int = 5,
+        rng: Random = Random
+    ): List<Question> {
+        if (existing.size >= minCount) return existing
+        val result = existing.toMutableList()
+        val seenTexts = existing.map { it.questionText.trim() }.toMutableSet()
+        var attempts = 0
+        var idx = existing.size
+        while (result.size < minCount && attempts < 24) {
+            attempts++
+            val candidate = when (subject) {
+                Subject.MATH -> generateMathQuestion(grade, idx, rng).copy(levelNumber = levelNumber)
+                Subject.CHINESE -> generateChineseQuestion(grade, idx, rng, levelNumber = levelNumber, idPrefix = "SUP_CHI")
+                Subject.ENGLISH -> generateEnglishQuestion(grade, idx, rng, levelNumber = levelNumber, idPrefix = "SUP_ENG")
+            }
+            if (seenTexts.add(candidate.questionText.trim())) {
+                result.add(candidate)
+                idx++
+            }
+        }
+        return result
+    }
+
+    private fun buildChoiceOptions(
+        correct: String,
+        pool: List<String>,
+        rng: Random
+    ): Pair<List<String>, Int> {
+        val distractors = pool.filter { it != correct && it.isNotBlank() }.distinct().shuffled(rng).take(3)
+        val combined = (listOf(correct) + distractors).toMutableList()
+        var padIdx = 1
+        while (combined.size < 4) {
+            val fallback = "其他选项$padIdx"
+            if (!combined.contains(fallback)) combined.add(fallback)
+            padIdx++
+        }
+        val shuffled = combined.shuffled(rng)
+        return shuffled to shuffled.indexOf(correct).coerceAtLeast(0)
+    }
+
+    private fun generateKindergartenMath(idx: Int, ts: Long, rng: Random): Question {
+        return when (idx % 3) {
+            0 -> {
+                val (emoji, noun) = listOf("🍎" to "个苹果", "⭐" to "颗星星", "🐥" to "只小鸡", "🍬" to "颗糖果", "🌸" to "朵小花").random(rng)
+                val count = rng.nextInt(2, 9)
+                val row = List(count) { emoji }.joinToString(" ")
+                val (opts, cIdx) = buildIntOptions(count, rng, spread = 4)
+                buildMathQuestion(
+                    id = "DYN_M0_${idx}_$ts",
+                    grade = 0,
+                    title = "幼儿园 · 趣味数数",
+                    source = "幼儿园动态启蒙 · 10以内数数",
+                    questionText = "用小手指点一点，一共有几$noun？\n$row",
+                    options = opts,
+                    correctIdx = cIdx,
+                    hint1 = "从左往右一个一个数，数完一个记住它。",
+                    hint2 = "数量比 ${count - 1} 多一个，比 ${count + 1} 少一个。",
+                    hint3 = "一个一个数，一共有 $count $noun！"
+                )
+            }
+            1 -> {
+                val a = rng.nextInt(1, 5)
+                val b = rng.nextInt(1, 5)
+                val ans = a + b
+                val (opts, cIdx) = buildIntOptions(ans, rng, spread = 4)
+                buildMathQuestion(
+                    id = "DYN_M0_${idx}_$ts",
+                    grade = 0,
+                    title = "幼儿园 · 简单加法",
+                    source = "幼儿园动态启蒙 · 10以内加法",
+                    questionText = "桌上有 $a 块小积木，妈妈又拿来 $b 块，合起来有几块？",
+                    options = opts,
+                    correctIdx = cIdx,
+                    hint1 = "伸出小手指，一边 $a 根，一边 $b 根，合起来数一数。",
+                    hint2 = "从 $a 开始往后数 $b 下。",
+                    hint3 = "$a + $b = $ans（块）！"
+                )
+            }
+            else -> {
+                val ans = rng.nextInt(1, 5)
+                val take = rng.nextInt(1, 4)
+                val start = ans + take
+                val (opts, cIdx) = buildIntOptions(ans, rng, spread = 4)
+                buildMathQuestion(
+                    id = "DYN_M0_${idx}_$ts",
+                    grade = 0,
+                    title = "幼儿园 · 简单减法",
+                    source = "幼儿园动态启蒙 · 10以内减法",
+                    questionText = "盘子里有 $start 颗草莓，吃掉 $take 颗后，还剩几颗？",
+                    options = opts,
+                    correctIdx = cIdx,
+                    hint1 = "吃掉就是变少了，用 $start 减去 $take。",
+                    hint2 = "伸出 $start 根手指，收起 $take 根看看还剩几根。",
+                    hint3 = "$start - $take = $ans（颗）！"
+                )
+            }
         }
     }
 

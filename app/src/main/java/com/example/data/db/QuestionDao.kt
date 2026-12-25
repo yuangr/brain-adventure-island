@@ -82,6 +82,18 @@ interface QuestionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuestions(questions: List<Question>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertQuestionsIfAbsent(questions: List<Question>)
+
+    @Query("SELECT COUNT(*) FROM questions WHERE id LIKE 'AI_EXP_%' OR id LIKE 'LOCAL_EXP_%' OR id LIKE 'CUSTOM_IMP_%'")
+    suspend fun getExpandedQuestionCount(): Int
+
+    @Query("SELECT COUNT(*) FROM questions WHERE grade = :grade AND subject = :subject AND levelNumber = :levelNumber")
+    suspend fun getLevelQuestionCount(grade: Int, subject: Subject, levelNumber: Int): Int
+
+    @Query("SELECT content FROM questions WHERE grade = :grade AND subject = :subject LIMIT 40")
+    suspend fun getSampleContents(grade: Int, subject: Subject): List<String>
+
     /**
      * 更新题目信息
      */

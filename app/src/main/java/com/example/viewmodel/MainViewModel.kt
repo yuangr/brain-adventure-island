@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiTutorService
+import com.example.data.DynamicQuestionEngine
 import com.example.data.ProgressManager
 import com.example.data.UpdateCheckerService
 import com.example.data.WebDavConfig
@@ -11,11 +12,14 @@ import com.example.data.WebDavSyncService
 import com.example.data.db.AppDatabase
 import com.example.data.db.DailyCacheEntity
 import com.example.data.db.QuestionDbRepository
+import com.example.data.db.toEntity
 import com.example.model.AiConfig
 import com.example.model.AiProtocol
 import com.example.model.AiProviderPreset
 import com.example.model.ChildProfile
+import com.example.model.Grade
 import com.example.model.ParentSettings
+import com.example.model.Subject
 import com.example.util.CryptoHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,10 +63,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _todayStudiedMinutes = MutableStateFlow(loadTodayStudiedMinutes())
     val todayStudiedMinutes: StateFlow<Int> = _todayStudiedMinutes.asStateFlow()
 
+    private val _totalQuestionCount = MutableStateFlow(0)
+    val totalQuestionCount: StateFlow<Int> = _totalQuestionCount.asStateFlow()
+
+    private val _expandedQuestionCount = MutableStateFlow(0)
+    val expandedQuestionCount: StateFlow<Int> = _expandedQuestionCount.asStateFlow()
+
     init {
         aiTutorService.updateConfig(_aiConfig.value)
         viewModelScope.launch(Dispatchers.IO) {
             AppDatabase.populateDatabase(appDatabase.questionDao())
+            refreshQuestionBankCounts()
             val today = todayDateStr()
             val gradeNum = _progressManager.value.currentGrade.value.gradeNumber
             val cacheKey = "${_activeProfile.value.id}_${today}_$gradeNum"
@@ -73,6 +84,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    suspend fun refreshQuestionBankCounts() {
+        _totalQuestionCount.value = questionDbRepository.getCount()
+        _expandedQuestionCount.value = questionDbRepository.getExpandedCount()
     }
 
     private fun createProgressManagerFor(profileId: String): ProgressManager {
@@ -98,15 +114,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             id = "child_${System.currentTimeMillis()}",
             name = cleanName,
             avatarEmoji = avatarEmoji,
-            gradeNumber = gradeNumber.coerceIn(1, 6)
+            gradeNumber = gradeNumber.coerceIn(0, 6)
         )
         val updated = _profiles.value + profile
         saveProfiles(updated)
         metaPrefs.edit().putString("active_profile_id", profile.id).apply()
         _activeProfile.value = profile
         val pm = createProgressManagerFor(profile.id)
-        val grade = com.example.model.Grade.entries.find { it.gradeNumber == profile.gradeNumber }
-            ?: com.example.model.Grade.GRADE_1
+        val grade = Grade.fromNumber(profile.gradeNumber)
         pm.selectGrade(grade)
         _progressManager.value = pm
         return profile
@@ -116,6 +131,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         metaPrefs.edit()
             .putInt("eye_care_minutes", settings.eyeCareMinutes)
             .putInt("daily_limit_minutes", settings.dailyLimitMinutes)
+            .putBoolean("auto_expand_question_bank", settings.autoExpandQuestionBank)
             .apply()
         _parentSettings.value = settings
     }
@@ -282,7 +298,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         id = o.optString("id", "default"),
                         name = o.optString("name", "默认小档案"),
                         avatarEmoji = o.optString("avatarEmoji", "🐰"),
-                        gradeNumber = o.optInt("gradeNumber", 1).coerceIn(1, 6)
+                        gradeNumber = o.optInt("gradeNumber", 1).coerceIn(0, 6)
                     )
                 )
             }
@@ -348,7 +364,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadParentSettings(): ParentSettings {
         return ParentSettings(
             eyeCareMinutes = metaPrefs.getInt("eye_care_minutes", 20),
-            dailyLimitMinutes = metaPrefs.getInt("daily_limit_minutes", 60)
+            dailyLimitMinutes = metaPrefs.getInt("daily_limit_minutes", 60),
+            autoExpandQuestionBank = metaPrefs.getBoolean("auto_expand_question_bank", true)
         )
     }
 
@@ -384,7 +401,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         id = o.optString("id", "default"),
                         name = o.optString("name", "默认小档案"),
                         avatarEmoji = o.optString("avatarEmoji", "🐰"),
-                        gradeNumber = o.optInt("gradeNumber", 1).coerceIn(1, 6)
+                        gradeNumber = o.optInt("gradeNumber", 1).coerceIn(0, 6)
                     )
                 )
             }
@@ -475,9 +492,103 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val genRes = aiTutorService.generateDailyChallengeQuestions(gradeNum, weakTopics)
         return genRes.map { questions ->
             val json = aiTutorService.serializeQuestionsToJson(questions)
-            dao.upsert(DailyCacheEntity(cacheKey, json, "AI-${gradeNum}年级", System.currentTimeMillis()))
+            val gradeLabel = Grade.fromNumber(gradeNum).displayName
+            dao.upsert(DailyCacheEntity(cacheKey, json, "AI-$gradeLabel", System.currentTimeMillis()))
             pm.setDailyChallengeQuestionsOverride(questions)
-            "🤖 已为 ${gradeNum} 年级生成 ${questions.size} 道今日全新 AI 挑战题！"
+            "🤖 已为 $gradeLabel 生成 ${questions.size} 道今日全新 AI 挑战题！"
+        }
+    }
+
+    suspend fun expandQuestionBankWithAi(
+        grade: Int,
+        subject: Subject,
+        levelNumber: Int = 1,
+        count: Int = 6
+    ): Result<Int> {
+        val g = grade.coerceIn(0, 6)
+        val existingTexts = questionDbRepository.getSampleContents(g, subject)
+        val res = aiTutorService.generateExpansionBatch(
+            grade = g,
+            subject = subject,
+            levelNumber = levelNumber,
+            count = count,
+            existingTexts = existingTexts
+        )
+        return res.map { list ->
+            questionDbRepository.insertAll(list.map { it.toEntity() })
+            refreshQuestionBankCounts()
+            list.size
+        }
+    }
+
+    suspend fun expandQuestionBankLocally(
+        grade: Int,
+        subject: Subject,
+        countPerLevel: Int = 3
+    ): Result<Int> {
+        val g = grade.coerceIn(0, 6)
+        val existingTexts = questionDbRepository.getSampleContents(g, subject).map { it.trim() }.toMutableSet()
+        val ts = System.currentTimeMillis()
+        val entities = mutableListOf<com.example.data.db.Question>()
+        for (lvl in 1..5) {
+            var added = 0
+            var attempt = 0
+            while (added < countPerLevel && attempt < countPerLevel * 6) {
+                attempt++
+                val q = when (subject) {
+                    Subject.MATH -> DynamicQuestionEngine.generateMathQuestion(g, added + attempt)
+                    Subject.CHINESE -> DynamicQuestionEngine.generateChineseQuestion(g, added + attempt, levelNumber = lvl, idPrefix = "LOCAL_EXP_CHI")
+                    Subject.ENGLISH -> DynamicQuestionEngine.generateEnglishQuestion(g, added + attempt, levelNumber = lvl, idPrefix = "LOCAL_EXP_ENG")
+                }.copy(
+                    id = "LOCAL_EXP_G${g}_${subject.name}_L${lvl}_${ts}_${entities.size}",
+                    levelNumber = lvl
+                )
+                if (existingTexts.add(q.questionText.trim())) {
+                    entities.add(q.toEntity())
+                    added++
+                }
+            }
+        }
+        if (entities.isEmpty()) {
+            return Result.failure(IllegalStateException("当前离线模板已生成完毕，可接入 AI 继续扩充开放题型"))
+        }
+        questionDbRepository.insertAll(entities)
+        refreshQuestionBankCounts()
+        return Result.success(entities.size)
+    }
+
+    suspend fun importCustomQuestionsJson(
+        rawJson: String,
+        grade: Int,
+        subject: Subject
+    ): Result<Int> {
+        val trimmed = rawJson.trim()
+        if (trimmed.isBlank()) {
+            return Result.failure(IllegalArgumentException("请先粘贴题目 JSON 数组"))
+        }
+        val list = aiTutorService.parseCustomImportJson(trimmed, fallbackGrade = grade, fallbackSubject = subject)
+        if (list.isEmpty()) {
+            return Result.failure(IllegalArgumentException("未解析出有效 4 选 1 题目，请检查 JSON 格式"))
+        }
+        questionDbRepository.insertAll(list.map { it.toEntity() })
+        refreshQuestionBankCounts()
+        return Result.success(list.size)
+    }
+
+    fun maybeAutoExpandStageInBackground(grade: Int, subject: Subject, levelNumber: Int) {
+        if (!_parentSettings.value.autoExpandQuestionBank || !_aiConfig.value.isConfigured) return
+        val g = grade.coerceIn(0, 6)
+        val cooldownKey = "auto_exp_${todayDateStr()}_${g}_${subject.name}_$levelNumber"
+        if (metaPrefs.getBoolean(cooldownKey, false)) return
+        metaPrefs.edit().putBoolean(cooldownKey, true).apply()
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (questionDbRepository.getLevelCount(g, subject, levelNumber) < 8) {
+                    expandQuestionBankWithAi(g, subject, levelNumber, count = 5)
+                }
+            } catch (_: Exception) {
+                // Silent background expansion
+            }
         }
     }
 }

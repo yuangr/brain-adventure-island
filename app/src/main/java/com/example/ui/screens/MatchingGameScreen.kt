@@ -66,6 +66,12 @@ data class MatchPair(
 
 object MatchingDataBank {
     private val poetryPairs = mapOf(
+        0 to listOf(
+            MatchPair("p0_1", "大", "小"),
+            MatchPair("p0_2", "上", "下"),
+            MatchPair("p0_3", "白天", "黑夜"),
+            MatchPair("p0_4", "太阳", "月亮")
+        ),
         1 to listOf(
             MatchPair("p1_1", "曲项向天歌", "白毛浮绿水"),
             MatchPair("p1_2", "江南可采莲", "莲叶何田田"),
@@ -105,6 +111,12 @@ object MatchingDataBank {
     )
 
     private val vocabPairs = mapOf(
+        0 to listOf(
+            MatchPair("v0_1", "cat", "小猫"),
+            MatchPair("v0_2", "dog", "小狗"),
+            MatchPair("v0_3", "red", "红色"),
+            MatchPair("v0_4", "apple", "苹果")
+        ),
         1 to listOf(
             MatchPair("v1_1", "apple", "苹果"),
             MatchPair("v1_2", "cat", "小猫"),
@@ -145,7 +157,7 @@ object MatchingDataBank {
 
     fun getPairs(grade: Int, mode: MatchingMode): List<MatchPair> {
         val map = if (mode == MatchingMode.POETRY) poetryPairs else vocabPairs
-        return map[grade.coerceIn(1, 6)] ?: map[1]!!
+        return map[grade.coerceIn(0, 6)] ?: map[0]!!
     }
 }
 

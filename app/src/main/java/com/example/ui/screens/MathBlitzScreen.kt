@@ -64,7 +64,17 @@ data class MathBlitzProblem(
 
 object MathBlitzGenerator {
     fun nextProblem(grade: Int, rng: Random = Random): MathBlitzProblem {
-        return when (grade.coerceIn(1, 6)) {
+        return when (grade.coerceIn(0, 6)) {
+            0 -> {
+                val a = rng.nextInt(1, 5)
+                val b = rng.nextInt(1, 5)
+                if (rng.nextBoolean()) {
+                    MathBlitzProblem("$a + $b = ?", (a + b).toString(), "伸出小手指合起来数一数")
+                } else {
+                    val big = a + b
+                    MathBlitzProblem("$big - $b = ?", a.toString(), "从 $big 往回数 $b 下")
+                }
+            }
             1 -> {
                 val a = rng.nextInt(3, 13)
                 val b = rng.nextInt(2, 10)

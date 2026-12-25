@@ -121,6 +121,8 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
     val aiConfig by mainViewModel.aiConfig.collectAsState()
     val webDavConfig by mainViewModel.webDavConfig.collectAsState()
     val todayStudiedMinutes by mainViewModel.todayStudiedMinutes.collectAsState()
+    val totalQuestionCount by mainViewModel.totalQuestionCount.collectAsState()
+    val expandedQuestionCount by mainViewModel.expandedQuestionCount.collectAsState()
     val scope = rememberCoroutineScope()
     val soundPlayer = remember { SoundPlayer(context) }
     val ttsHelper = remember { TtsHelper(context) }
@@ -284,7 +286,14 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
             onUploadWebDav = { mainViewModel.syncUploadToWebDav() },
             onDownloadWebDav = { mainViewModel.syncRestoreFromWebDav() },
             currentVersionName = BuildConfig.VERSION_NAME,
-            onCheckUpdate = { mainViewModel.updateCheckerService.checkLatestRelease(BuildConfig.VERSION_NAME) }
+            onCheckUpdate = { mainViewModel.updateCheckerService.checkLatestRelease(BuildConfig.VERSION_NAME) },
+            totalQuestionCount = totalQuestionCount,
+            expandedQuestionCount = expandedQuestionCount,
+            defaultExpandGrade = currentGrade.gradeNumber,
+            defaultExpandSubject = currentSubject,
+            onAiExpandBank = { g, s -> mainViewModel.expandQuestionBankWithAi(g, s) },
+            onLocalExpandBank = { g, s -> mainViewModel.expandQuestionBankLocally(g, s) },
+            onImportCustomQuestions = { json, g, s -> mainViewModel.importCustomQuestionsJson(json, g, s) }
         )
     }
 
@@ -339,8 +348,13 @@ fun MainApp(mainViewModel: MainViewModel = viewModel()) {
         val dbEntities by questionDbRepository
             .getQuestionsForLevel(stage.grade, stage.subject, stage.levelNumber)
             .collectAsState(initial = emptyList())
-        val questions = remember(dbEntities, fallbackQuestions) {
-            if (dbEntities.isNotEmpty()) dbEntities.map { it.toDomainModel() } else fallbackQuestions
+        val questions = remember(dbEntities, fallbackQuestions, stage.grade, stage.subject, stage.levelNumber) {
+            val base = if (dbEntities.isNotEmpty()) dbEntities.map { it.toDomainModel() } else fallbackQuestions
+            DynamicQuestionEngine.generateStageSupplement(stage.grade, stage.subject, stage.levelNumber, base, minCount = 5)
+        }
+
+        LaunchedEffect(stage.grade, stage.subject, stage.levelNumber) {
+            mainViewModel.maybeAutoExpandStageInBackground(stage.grade, stage.subject, stage.levelNumber)
         }
 
         key(stage.grade, stage.subject, stage.levelNumber) {

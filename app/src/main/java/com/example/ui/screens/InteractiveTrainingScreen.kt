@@ -82,6 +82,12 @@ data class PoetryBlankItem(
 
 object WordScrambleBank {
     private val byGrade = mapOf(
+        0 to listOf(
+            WordScrambleItem("cat", "小猫", "/kæt/"),
+            WordScrambleItem("dog", "小狗", "/dɒɡ/"),
+            WordScrambleItem("pig", "小猪", "/pɪɡ/"),
+            WordScrambleItem("sun", "太阳", "/sʌn/")
+        ),
         1 to listOf(
             WordScrambleItem("apple", "苹果", "/ˈæpl/"),
             WordScrambleItem("book", "书本", "/bʊk/"),
@@ -120,11 +126,16 @@ object WordScrambleBank {
         )
     )
 
-    fun getItems(grade: Int): List<WordScrambleItem> = byGrade[grade.coerceIn(1, 6)] ?: byGrade[1]!!
+    fun getItems(grade: Int): List<WordScrambleItem> = byGrade[grade.coerceIn(0, 6)] ?: byGrade[0]!!
 }
 
 object PoetryBlankBank {
     private val byGrade = mapOf(
+        0 to listOf(
+            PoetryBlankItem("鹅，鹅，鹅，曲项向（ ）歌。", "天", listOf("地", "水", "草"), "咏鹅"),
+            PoetryBlankItem("小兔子，（ ）朵长。", "耳", listOf("尾", "脚", "手"), "小白兔儿歌"),
+            PoetryBlankItem("红灯停，绿灯（ ）。", "行", listOf("坐", "睡", "跳"), "交通安全歌")
+        ),
         1 to listOf(
             PoetryBlankItem("床前明月光，疑是（ ）上霜。", "地", listOf("天", "山", "水"), "静夜思"),
             PoetryBlankItem("白毛浮（ ）水，红掌拨清波。", "绿", listOf("青", "蓝", "黄"), "咏鹅"),
@@ -157,7 +168,7 @@ object PoetryBlankBank {
         )
     )
 
-    fun getItems(grade: Int): List<PoetryBlankItem> = byGrade[grade.coerceIn(1, 6)] ?: byGrade[1]!!
+    fun getItems(grade: Int): List<PoetryBlankItem> = byGrade[grade.coerceIn(0, 6)] ?: byGrade[0]!!
 }
 
 fun evaluateSpeechSimilarity(target: String, spoken: String): Int {
